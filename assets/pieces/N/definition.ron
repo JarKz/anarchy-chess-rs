@@ -19,7 +19,7 @@ ChessPieceDefinition(
                     Continue,
                 ],
             ),
-            on_capture: RemovePiece(Target),
+            on_capture: RemovePiece(Square(Target)),
             generators: [
                 Vector(
                     direction: (

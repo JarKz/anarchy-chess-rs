@@ -124,12 +124,14 @@ pub enum BoardCellParseError {
     InvalidRow(#[from] InvalidRow),
 }
 
-impl TryFrom<String> for BoardCell {
+impl TryFrom<&str> for BoardCell {
     type Error = BoardCellParseError;
 
-    fn try_from(value: String) -> Result<Self, Self::Error> {
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
         if !value.is_ascii() || value.len() != 2 {
-            return Err(BoardCellParseError::NotBoardCell { input: value });
+            return Err(BoardCellParseError::NotBoardCell {
+                input: value.to_string(),
+            });
         }
 
         let mut chars = value.chars();
@@ -145,6 +147,14 @@ impl TryFrom<String> for BoardCell {
         )?;
 
         Ok(BoardCell { row, col })
+    }
+}
+
+impl TryFrom<String> for BoardCell {
+    type Error = BoardCellParseError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        BoardCell::try_from(&*value)
     }
 }
 

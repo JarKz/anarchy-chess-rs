@@ -615,6 +615,19 @@ impl Square {
             }
         }
     }
+
+    pub fn decode_from_string(input: &str) -> Option<Self> {
+        if !input.starts_with("square:") {
+            return None;
+        }
+
+        let cell = input.trim_start_matches("square:");
+        if !cell.is_ascii() && cell.len() != 2 {
+            return None;
+        }
+
+        Some(Square::Explicit(BoardCell::try_from(cell).ok()?))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -681,7 +694,13 @@ where
 #[derive(Debug, Deserialize, Clone)]
 pub enum CaptureBehavior {
     DoNothing,
-    RemovePiece(Square),
+    RemovePiece(CaptureTarget),
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub enum CaptureTarget {
+    Square(Square),
+    State(Side<StateName>),
 }
 
 /// The list of actions that have to be performed.

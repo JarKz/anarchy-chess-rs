@@ -24,7 +24,7 @@ ChessPieceDefinition(
                     Continue,
                 ],
             ),
-            on_capture: RemovePiece(Target),
+            on_capture: RemovePiece(Square(Target)),
             generators: [
                 Vector(
                     direction: (
@@ -73,10 +73,7 @@ ChessPieceDefinition(
                     Stop,
                 ],
             ),
-            on_capture: RemovePiece(OffsetFromOrigin((
-                        -1,
-                        0,
-                    ))),
+            on_capture: RemovePiece(State(White("en_passant_capture_piece"))),
             generators: [
                 Vector(
                     direction: (
@@ -118,10 +115,7 @@ ChessPieceDefinition(
                     Stop,
                 ],
             ),
-            on_capture: RemovePiece(OffsetFromOrigin((
-                        1,
-                        0,
-                    ))),
+            on_capture: RemovePiece(State(White("en_passant_capture_piece"))),
             generators: [
                 Vector(
                     direction: (
@@ -163,10 +157,7 @@ ChessPieceDefinition(
                     Stop,
                 ],
             ),
-            on_capture: RemovePiece(OffsetFromOrigin((
-                        -1,
-                        0,
-                    ))),
+            on_capture: RemovePiece(State(Black("en_passant_capture_piece"))),
             generators: [
                 Vector(
                     direction: (
@@ -208,10 +199,7 @@ ChessPieceDefinition(
                     Stop,
                 ],
             ),
-            on_capture: RemovePiece(OffsetFromOrigin((
-                        1,
-                        0,
-                    ))),
+            on_capture: RemovePiece(State(Black("en_passant_capture_piece"))),
             generators: [
                 Vector(
                     direction: (
@@ -246,7 +234,7 @@ ChessPieceDefinition(
                     Continue,
                 ],
             ),
-            on_capture: RemovePiece(Target),
+            on_capture: RemovePiece(Square(Target)),
             generators: [
                 Vector(
                     direction: (

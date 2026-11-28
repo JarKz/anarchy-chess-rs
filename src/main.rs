@@ -22,7 +22,7 @@ fn main() {
                 }),
                 ..Default::default()
             }),
-            SvgPlugin
+            SvgPlugin,
         ))
         .add_systems(Startup, setup)
         .add_plugins(ChessCorePlugin {})

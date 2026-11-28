@@ -5,6 +5,7 @@ use bevy_resvg::{
     effects::components::{SvgSize, Unit},
     raster::component::Svg,
 };
+use derive_more::Display;
 use priority_queue::PriorityQueue;
 use serde::Deserialize;
 
@@ -14,8 +15,8 @@ use crate::{
             AsIndex, BoardCell, BoardGeometry, CellPosition, ChessBoardPlugin, Column, Label, Row,
         },
         pieces::{
-            CandidateMove, ChessPiece, ChessPieceAsset, ChessPieceColor, ChessPieceStorage,
-            ChessPiecesPlugin, PiecesResourceState, Vector,
+            CandidateMove, CaptureTarget, ChessPiece, ChessPieceAsset, ChessPieceColor,
+            ChessPieceStorage, ChessPiecesPlugin, PiecesResourceState, Vector,
         },
         pointer_interaction::{PieceMessageBroker, PointerInteractionPlugin},
     },
@@ -322,16 +323,28 @@ pub struct MoveError {
 pub enum MoveErrorKind {
     #[display("The piece is missing at {origin_cell}")]
     MissingPieceAtOrigin { origin_cell: BoardCell },
+
     #[display("The piece is missing at {target_cell}")]
     MissingPieceAtTarget { target_cell: BoardCell },
+
     #[display("The piece is the moving on at {origin_cell}")]
     TryCaptureOriginPiece { origin_cell: BoardCell },
+
     #[display(
         "The target cell is out of bounds of the board. Origin cell is at {origin_cell} and the vector is {vector}"
     )]
     OutOfBounds {
         origin_cell: BoardCell,
         vector: Vector,
+    },
+
+    #[display("The state key is missing from states: {state_key}")]
+    MissingState { state_key: Side<StateName> },
+
+    #[display("The state is invalid: {{ key = {state_key}, value = {state_value} }}")]
+    InvalidState {
+        state_key: Side<StateName>,
+        state_value: StateValue,
     },
 }
 
@@ -358,8 +371,11 @@ impl ChessGameEngine {
             match capture_behavior {
                 pieces::CaptureBehavior::DoNothing => (),
                 pieces::CaptureBehavior::RemovePiece(target) => {
-                    let target_cell =
-                        self.get_target_square(origin_cell, target, &candidate_move.target_square)?;
+                    let target_cell = self.find_capture_target(
+                        origin_cell,
+                        target,
+                        &candidate_move.target_square,
+                    )?;
 
                     let Square::Occupied(target_piece) = self.board[&target_cell].take() else {
                         return Err(MoveError {
@@ -628,7 +644,7 @@ impl ChessGameEngine {
                             .is_some_and(|capture_behavior| match capture_behavior {
                                 pieces::CaptureBehavior::DoNothing => false,
                                 pieces::CaptureBehavior::RemovePiece(target) => self
-                                    .get_target_square(
+                                    .find_capture_target(
                                         &origin_cell,
                                         target,
                                         &candidate_move.target_square,
@@ -675,13 +691,48 @@ impl ChessGameEngine {
             .collect()
     }
 
-    fn get_target_square(
+    fn find_capture_target(
         &self,
         origin_cell: &BoardCell,
-        target: &pieces::Square,
+        target: &CaptureTarget,
         target_square_of_move: &BoardCell,
     ) -> Result<BoardCell, MoveError> {
-        Ok(match target {
+        match target {
+            CaptureTarget::Square(square) => {
+                Self::resolve_target_square(origin_cell, square, target_square_of_move)
+            }
+            CaptureTarget::State(state_key) => {
+                let Some(state_value) = self.states.get(state_key.clone()) else {
+                    return Err(MoveError {
+                        kind: MoveErrorKind::MissingState {
+                            state_key: state_key.clone(),
+                        },
+                        message: "A required state for capture target square is absent in registry"
+                            .to_string(),
+                    });
+                };
+
+                let Some(square) = pieces::Square::decode_from_string(&state_value.value) else {
+                    return Err(MoveError {
+                        kind: MoveErrorKind::InvalidState {
+                            state_key: state_key.clone(),
+                            state_value: state_value.clone(),
+                        },
+                        message: "The state value is invalid for capture target square".to_string(),
+                    });
+                };
+
+                Self::resolve_target_square(origin_cell, &square, target_square_of_move)
+            }
+        }
+    }
+
+    fn resolve_target_square(
+        origin_cell: &BoardCell,
+        square: &pieces::Square,
+        target_square_of_move: &BoardCell,
+    ) -> Result<BoardCell, MoveError> {
+        Ok(match square {
             pieces::Square::Origin => return Err(MoveError {
                 kind: MoveErrorKind::TryCaptureOriginPiece {
                     origin_cell: origin_cell.clone(),
@@ -694,9 +745,9 @@ impl ChessGameEngine {
             pieces::Square::Explicit(board_cell) => {
                 if board_cell == origin_cell {
                     return Err(MoveError {
-                                    kind: MoveErrorKind::TryCaptureOriginPiece { origin_cell: origin_cell.clone() },
-                                    message: "Tried to remove the moving piece, and it's forbidden in the chess game engine".to_string(),
-                                });
+                        kind: MoveErrorKind::TryCaptureOriginPiece { origin_cell: origin_cell.clone() },
+                        message: "Tried to remove the moving piece, and it's forbidden in the chess game engine".to_string(),
+                    });
                 }
 
                 board_cell.clone()
@@ -719,9 +770,9 @@ impl ChessGameEngine {
                 let target_cell = BoardCell { col, row };
                 if &target_cell == origin_cell {
                     return Err(MoveError {
-                                    kind: MoveErrorKind::TryCaptureOriginPiece { origin_cell: origin_cell.clone() },
-                                    message: "Tried to remove the moving piece, and it's forbidden in the chess game engine".to_string(),
-                                });
+                        kind: MoveErrorKind::TryCaptureOriginPiece { origin_cell: origin_cell.clone() },
+                        message: "Tried to remove the moving piece, and it's forbidden in the chess game engine".to_string(),
+                    });
                 }
 
                 target_cell
@@ -864,8 +915,9 @@ impl ChessGameStates {
 /// strings. They're flexible regardless to less control of correctness.
 ///
 /// To avoid mutability on any level, uses [`Box<str>`].
-#[derive(Debug, PartialEq, Eq, Hash, Clone, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Hash, Clone, Deserialize, Display)]
 #[serde(from = "String")]
+#[display("{_0}")]
 pub struct StateName(Box<str>);
 
 impl From<&str> for StateName {
@@ -908,8 +960,9 @@ impl StateName {
 /// strings. They're flexible regardless to less control of correctness.
 ///
 /// To avoid mutability on any level, uses [`Box<str>`].
-#[derive(Debug, PartialEq, Eq, Clone, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Clone, Deserialize, Display)]
 #[serde(from = "String")]
+#[display("{{ value = {value}, lifetime = {lifetime} }}")]
 pub struct StateValue {
     value: Box<str>,
     lifetime: StateLifetime,
@@ -951,7 +1004,7 @@ impl PartialOrd for StateValue {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Display)]
 pub enum StateLifetime {
     Eternal,
     HalfmoveNumber(NonZeroU32),
@@ -982,12 +1035,14 @@ impl PartialOrd for StateLifetime {
 /// Describes the state of a chess game.
 ///
 /// Different states can change behavior of the game.
-#[derive(PartialEq, Eq, Hash, Clone, Debug, Deserialize)]
+#[derive(PartialEq, Eq, Hash, Clone, Debug, Deserialize, Display)]
 pub enum Side<T> {
     /// The state belongs to the white side.
+    #[display("White({_0})")]
     White(T),
 
     /// The state belongs to the black side.
+    #[display("Black({_0})")]
     Black(T),
 
     /// The state belongs to the white and the black sides.
@@ -995,6 +1050,7 @@ pub enum Side<T> {
     /// NOTE: it's not the same as using [Side::White] and [Side::Black] together.
     /// [Side::Both] means that a state is shared between wite and black sides.
     /// If one side consumes the state, an opposite side won't use this state anymore.
+    #[display("Both({_0})")]
     Both(T),
 }
 

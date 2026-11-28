@@ -19,7 +19,7 @@ ChessPieceDefinition(
                     Continue,
                 ],
             ),
-            on_capture: RemovePiece(Target),
+            on_capture: RemovePiece(Square(Target)),
             generators: [
                 Vector(
                     direction: (
@@ -80,10 +80,66 @@ ChessPieceDefinition(
             ],
             actions: [
                 MoveSelf,
-                // RemoveState("kingside_castling"),
-                // RemoveState("queenside_castling"),
+                RemoveStateIf(
+                    name: White("kingside_castling"),
+                    conditions: [
+                        Equal(SelfColor, Color(White))
+                    ]
+                ),
+                RemoveStateIf(
+                    name: White("queenside_castling"),
+                    conditions: [
+                        Equal(SelfColor, Color(White))
+                    ]
+                ),
+                RemoveStateIf(
+                    name: Black("kingside_castling"),
+                    conditions: [
+                        Equal(SelfColor, Color(Black))
+                    ]
+                ),
+                RemoveStateIf(
+                    name: Black("queenside_castling"),
+                    conditions: [
+                        Equal(SelfColor, Color(Black))
+                    ]
+                ),
             ],
         ),
+        // MovementRule(
+        //     conditions: [
+        //         Equal(SelfColor, Color(White)),
+        //         IsTrue(State(White("kingside_castling"))),
+        //         // TODO: check whether the squares King passing are not under attack
+        //         // and they're empty.
+        //         // TODO: also need to figure out, is the king under check or not (under
+        //         // attack).
+        //     ],
+        //     on_obstruction: ObstructionBehavior(
+        //         on_ally: [
+        //             Discard,
+        //         ],
+        //         on_enemy: [
+        //             Discard,
+        //         ],
+        //         on_empty: [
+        //             Continue,
+        //         ],
+        //     ),
+        //     on_capture: DoNothing,
+        //     generators: [
+        //         Vector(
+        //             direction: (
+        //                 2,
+        //                 0,
+        //             ),
+        //             max_distance: Times(1),
+        //         ),
+        //     ],
+        //     actions: [
+        //         MoveSelf,
+        //     ],
+        // ),
         // TODO: implement kingside castling
         // TODO: implement queenside castling
     ],
