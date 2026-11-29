@@ -5,6 +5,7 @@ ChessPieceDefinition(
     movement_rules: [
         // Side attacks on white
         MovementRule(
+            move_type: Attack,
             conditions: [
                 Equal(
                     SelfColor,
@@ -47,6 +48,7 @@ ChessPieceDefinition(
         ),
         // Left en passant on white
         MovementRule(
+            move_type: Special,
             conditions: [
                 Equal(
                     SelfColor,
@@ -89,6 +91,7 @@ ChessPieceDefinition(
         ),
         // Right en passant on white
         MovementRule(
+            move_type: Special,
             conditions: [
                 Equal(
                     SelfColor,
@@ -131,6 +134,7 @@ ChessPieceDefinition(
         ),
         // Left en passant on black
         MovementRule(
+            move_type: Special,
             conditions: [
                 Equal(
                     SelfColor,
@@ -173,6 +177,7 @@ ChessPieceDefinition(
         ),
         // Right en passant on black
         MovementRule(
+            move_type: Special,
             conditions: [
                 Equal(
                     SelfColor,
@@ -215,6 +220,7 @@ ChessPieceDefinition(
         ),
         // Side attacks on black
         MovementRule(
+            move_type: Attack,
             conditions: [
                 Equal(
                     SelfColor,
@@ -257,6 +263,7 @@ ChessPieceDefinition(
         ),
         // Advance by 1 on white
         MovementRule(
+            move_type: JustMove,
             conditions: [
                 Equal(
                     SelfColor,
@@ -290,6 +297,7 @@ ChessPieceDefinition(
         ),
         // Advance by 1 on black
         MovementRule(
+            move_type: JustMove,
             conditions: [
                 Equal(
                     SelfColor,
@@ -323,6 +331,7 @@ ChessPieceDefinition(
         ),
         // Advance by 2 on white
         MovementRule(
+            move_type: JustMove,
             conditions: [
                 Equal(
                     SelfColor,
@@ -377,6 +386,7 @@ ChessPieceDefinition(
         ),
         // Advance by 2 on black
         MovementRule(
+            move_type: JustMove,
             conditions: [
                 Equal(
                     SelfColor,

@@ -1,6 +1,11 @@
 use std::num::NonZeroU32;
 
-use bevy::{asset::AssetLoader, platform::collections::HashMap, prelude::*};
+use bevy::{
+    asset::AssetLoader,
+    ecs::system::SystemParam,
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 use bevy_resvg::prelude::*;
 use derive_more::Display;
 use serde::{Deserialize, Serialize};
@@ -66,6 +71,19 @@ pub fn load_pieces(mut storage: ResMut<ChessPieceStorage>, asset_server: Res<Ass
         storage
             .vocabulary
             .insert(ChessPieceName(piece_name), asset_server.load(asset_path));
+    }
+}
+
+#[derive(SystemParam)]
+pub struct ChessVocabulary<'w> {
+    storage: Res<'w, ChessPieceStorage>,
+    piece_assets: Res<'w, Assets<ChessPieceAsset>>,
+}
+
+impl<'w> ChessVocabulary<'w> {
+    pub fn load_piece_asset(&'w self, piece_name: &ChessPieceName) -> Option<&'w ChessPieceAsset> {
+        self.storage
+            .load_piece_asset(piece_name, &self.piece_assets)
     }
 }
 
@@ -183,6 +201,12 @@ pub struct ChessPieceDefinition {
 /// and other kind of squares.
 #[derive(Debug, Deserialize)]
 pub struct MovementRule {
+    /// The type of movement rule.
+    ///
+    /// It helps distinguish different movement rules and process
+    /// the chess game engine evaluation correctly.
+    pub move_type: MovementType,
+
     /// The conditions of the candidate square to which the move
     /// might be performed.
     pub conditions: Vec<Condition>,
@@ -211,7 +235,7 @@ impl MovementRule {
     ///
     /// The current implementation is "first-fail", in other words a current generator
     /// stops further generation and uses a next one.
-    pub fn generate_candidate_squares(
+    pub fn generate_candidate_moves(
         &self,
         origin_cell: &BoardCell,
         piece: &ChessPiece,
@@ -220,61 +244,108 @@ impl MovementRule {
         let mut candidates = Vec::new();
 
         for generator in &self.generators {
-            'square_generation: for square in generator.start_from(origin_cell.clone()) {
-                let all_conditions_met = self.conditions.iter().all(|condition| {
-                    condition.is_met(
-                        ConditionCheckContext {
+            candidates.extend(self.generate_candidate_squares(
+                origin_cell,
+                piece,
+                chess_game_engine,
+                generator,
+            ));
+        }
+
+        candidates
+    }
+
+    pub fn generate_attack_squares(
+        &self,
+        origin_cell: &BoardCell,
+        piece: &ChessPiece,
+        chess_game_engine: &ChessGameEngine,
+    ) -> HashSet<BoardCell> {
+        let mut attack_squares = HashSet::new();
+
+        match self.move_type {
+            MovementType::JustMove | MovementType::Special => (),
+            MovementType::Attack => attack_squares.extend(
+                self.generators
+                    .iter()
+                    .flat_map(|generator| {
+                        self.generate_candidate_squares(
                             origin_cell,
-                            target_cell: &square,
                             piece,
-                        },
-                        chess_game_engine,
-                    )
-                });
+                            chess_game_engine,
+                            generator,
+                        )
+                    })
+                    .map(|candidate| candidate.target_square),
+            ),
+        }
 
-                // INFO: First fail, stop further generation.
-                if !all_conditions_met {
-                    break;
-                }
+        attack_squares
+    }
 
-                let target_square = &chess_game_engine.board[&square];
+    fn generate_candidate_squares(
+        &self,
+        origin_cell: &BoardCell,
+        piece: &ChessPiece,
+        chess_game_engine: &ChessGameEngine,
+        generator: &MoveGenerator,
+    ) -> Vec<CandidateMove> {
+        let mut candidates = vec![];
 
-                let mut candidate_square = CandidateMove {
-                    target_square: square,
-                    actions: self.actions.clone(),
-                    capture: None,
-                };
+        'square_generation: for square in generator.start_from(origin_cell.clone()) {
+            let all_conditions_met = self.conditions.iter().all(|condition| {
+                condition.is_met(
+                    ConditionCheckContext {
+                        origin_cell,
+                        target_cell: &square,
+                        piece,
+                    },
+                    chess_game_engine,
+                )
+            });
 
-                let on_obstruction_actions = match target_square {
-                    super::Square::Vacant => &self.on_obstruction.on_empty,
-                    super::Square::Occupied(other_piece) => {
-                        if piece.color.is_ally(&other_piece.color) {
-                            &self.on_obstruction.on_ally
-                        } else {
-                            &self.on_obstruction.on_enemy
-                        }
+            // INFO: First fail, stop further generation.
+            if !all_conditions_met {
+                break;
+            }
+
+            let target_square = &chess_game_engine.board[&square];
+
+            let mut candidate_square = CandidateMove {
+                target_square: square,
+                actions: self.actions.clone(),
+                capture: None,
+            };
+
+            let on_obstruction_actions = match target_square {
+                super::Square::Vacant => &self.on_obstruction.on_empty,
+                super::Square::Occupied(other_piece) => {
+                    if piece.color.is_ally(&other_piece.color) {
+                        &self.on_obstruction.on_ally
+                    } else {
+                        &self.on_obstruction.on_enemy
                     }
-                };
+                }
+            };
 
-                let mut to_stop = false;
-                for on_obstruction_action in on_obstruction_actions {
-                    match on_obstruction_action {
-                        ObstructionAction::Capture => {
-                            candidate_square.capture = Some(self.on_capture.clone())
-                        }
-                        ObstructionAction::Discard => {
-                            break 'square_generation;
-                        }
-                        ObstructionAction::Stop => to_stop = true,
-                        ObstructionAction::Continue => (),
+            let mut to_stop = false;
+            for on_obstruction_action in on_obstruction_actions {
+                match on_obstruction_action {
+                    ObstructionAction::Capture => {
+                        candidate_square.capture = Some(self.on_capture.clone())
                     }
+                    ObstructionAction::Discard => {
+                        break 'square_generation;
+                    }
+                    ObstructionAction::Stop => to_stop = true,
+                    ObstructionAction::Continue => (),
                 }
+            }
 
-                candidates.push(candidate_square);
+            candidates.push(candidate_square);
 
-                if to_stop {
-                    break;
-                }
+            if to_stop {
+                break;
             }
         }
 
@@ -287,6 +358,13 @@ pub struct CandidateMove {
     pub target_square: BoardCell,
     pub actions: Vec<Action>,
     pub capture: Option<CaptureBehavior>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub enum MovementType {
+    JustMove,
+    Special,
+    Attack,
 }
 
 /// The definition of a move condition.
@@ -326,6 +404,9 @@ pub enum Condition {
 
     /// Returns true if one of conditions is true.
     Or(Box<Condition>, Box<Condition>),
+
+    /// Returns true if the square under an attack.
+    IsUnderAttack(Value),
 }
 
 impl Condition {
@@ -369,18 +450,12 @@ impl Condition {
                     }
                     Square::Explicit(board_cell) => chess_game_engine.board[board_cell].is_vacant(),
                     Square::OffsetFromOrigin(vector) => {
-                        let Some(row) =
-                            condition_check_context.origin_cell.row.clone() + vector.y()
-                        else {
-                            return false;
-                        };
-                        let Some(col) =
-                            condition_check_context.origin_cell.col.clone() + vector.x()
+                        let Some(target) = condition_check_context.origin_cell.clone() + vector
                         else {
                             return false;
                         };
 
-                        chess_game_engine.board[&BoardCell { col, row }].is_vacant()
+                        chess_game_engine.board[&target].is_vacant()
                     }
                 },
 
@@ -401,6 +476,43 @@ impl Condition {
                 lhs.is_met(condition_check_context.clone(), chess_game_engine)
                     || rhs.is_met(condition_check_context, chess_game_engine)
             }
+            Condition::IsUnderAttack(value) => match value {
+                Value::State(state_key) => {
+                    let Some(cell) = chess_game_engine
+                        .states
+                        .get(state_key.clone())
+                        .and_then(|state_value| Square::decode_from_string(&state_value.value))
+                        .and_then(|square| square.get_cell(&condition_check_context))
+                    else {
+                        return false;
+                    };
+
+                    chess_game_engine
+                        .optimized_data
+                        .attack_squares
+                        .is_attacking(&condition_check_context.piece.color, &cell)
+                }
+                Value::Square(square) => {
+                    let Some(cell) = square.get_cell(&condition_check_context) else {
+                        return false;
+                    };
+
+                    chess_game_engine
+                        .optimized_data
+                        .attack_squares
+                        .is_attacking(&condition_check_context.piece.color, &cell)
+                }
+
+                // INFO: not supported.
+                Value::Row(_)
+                | Value::Column(_)
+                | Value::OriginRow
+                | Value::TargetRow
+                | Value::OriginColumn
+                | Value::TargetColumn
+                | Value::SelfColor
+                | Value::Color(_) => false,
+            },
         }
     }
 }
@@ -588,6 +700,17 @@ pub enum Square {
 }
 
 impl Square {
+    fn get_cell(&self, condition_check_context: &ConditionCheckContext) -> Option<BoardCell> {
+        Some(match self {
+            Square::Origin => condition_check_context.origin_cell.clone(),
+            Square::Target => condition_check_context.target_cell.clone(),
+            Square::Explicit(board_cell) => board_cell.clone(),
+            Square::OffsetFromOrigin(vector) => {
+                (condition_check_context.origin_cell.clone() + vector)?
+            }
+        })
+    }
+
     fn encode_to_string(
         &self,
         condition_check_context: ConditionCheckContext,

@@ -6,6 +6,7 @@ ChessPieceDefinition(
 
     movement_rules: [
         MovementRule(
+            move_type: Attack,
             conditions: [],
             on_obstruction: ObstructionBehavior(
                 on_ally: [

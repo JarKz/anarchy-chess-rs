@@ -1,6 +1,10 @@
 use std::num::NonZeroU32;
 
-use bevy::{ecs::system::SystemParam, platform::collections::HashMap, prelude::*};
+use bevy::{
+    ecs::system::SystemParam,
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 use bevy_resvg::{
     effects::components::{SvgSize, Unit},
     raster::component::Svg,
@@ -15,8 +19,8 @@ use crate::{
             AsIndex, BoardCell, BoardGeometry, CellPosition, ChessBoardPlugin, Column, Label, Row,
         },
         pieces::{
-            CandidateMove, CaptureTarget, ChessPiece, ChessPieceAsset, ChessPieceColor,
-            ChessPieceStorage, ChessPiecesPlugin, PiecesResourceState, Vector,
+            CandidateMove, CaptureTarget, ChessPiece, ChessPieceColor, ChessPiecesPlugin,
+            ChessVocabulary, PiecesResourceState, Vector,
         },
         pointer_interaction::{PieceMessageBroker, PointerInteractionPlugin},
     },
@@ -133,13 +137,8 @@ impl BoardEntities {
 
 fn setup_board(
     mut commands: Commands,
-
+    mut board_and_pieces: BoardAndPieces,
     mut chess_game_engine: ResMut<ChessGameEngine>,
-    mut board_entities: ResMut<BoardEntities>,
-
-    mut board_geometry: ResMut<BoardGeometry>,
-    piece_storage: Res<ChessPieceStorage>,
-    chess_piece_assets: Res<Assets<ChessPieceAsset>>,
 ) {
     const DEFAULT_PIECE_SIZE: u32 = 256;
 
@@ -147,15 +146,16 @@ fn setup_board(
                        rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     let initial_game_information = fen::parse(input).unwrap();
 
-    board_geometry.orientation = initial_game_information.headers.orientation.clone();
+    board_and_pieces.geometry.orientation = initial_game_information.headers.orientation.clone();
 
     for (cell, piece) in &initial_game_information.pieces {
-        let translation = board_geometry.cell_position(cell);
-        let chess_piece_asset = piece_storage
-            .load_piece_asset(&piece.name, &chess_piece_assets)
+        let translation = board_and_pieces.geometry.cell_position(cell);
+        let chess_piece_asset = board_and_pieces
+            .chess_vocabulary
+            .load_piece_asset(&piece.name)
             .unwrap();
 
-        board_entities.pieces.insert(
+        board_and_pieces.entities.pieces.insert(
             cell.clone(),
             commands
                 .spawn((
@@ -170,6 +170,7 @@ fn setup_board(
     }
 
     *chess_game_engine = ChessGameEngine::from(initial_game_information);
+    chess_game_engine.optimize(&board_and_pieces.chess_vocabulary);
 }
 
 /// Since pieces displayed by SVG (using [bevy_resvg]), it's impossible to set a correct custom size
@@ -272,10 +273,9 @@ fn animate_piece(
 
 #[derive(SystemParam)]
 struct BoardAndPieces<'w> {
-    geometry: Res<'w, BoardGeometry>,
+    geometry: ResMut<'w, BoardGeometry>,
     entities: ResMut<'w, BoardEntities>,
-    piece_storage: Res<'w, ChessPieceStorage>,
-    chess_piece_assets: Res<'w, Assets<ChessPieceAsset>>,
+    chess_vocabulary: ChessVocabulary<'w>,
 }
 
 /// The chess game engine that provides functionality of managing chess pieces, moves, rules, states
@@ -310,6 +310,8 @@ pub struct ChessGameEngine {
     board: ChessBoard,
 
     moves: Vec<MoveInfo>,
+
+    optimized_data: OptimizedData,
 }
 
 #[derive(Debug, derive_more::Display)]
@@ -355,6 +357,7 @@ impl ChessGameEngine {
         &mut self,
         origin_cell: &BoardCell,
         candidate_move: &CandidateMove,
+        chess_vocabulary: &ChessVocabulary,
     ) -> Result<MoveInfo, MoveError> {
         let mut changes = vec![];
 
@@ -520,12 +523,13 @@ impl ChessGameEngine {
 
         let move_info = MoveInfo { changes };
         self.moves.push(move_info.clone());
+        self.optimize(chess_vocabulary);
 
         Ok(move_info)
     }
 
     // TODO: restore the move information for visual board representation
-    pub fn unmake_move(&mut self) {
+    pub fn unmake_move(&mut self, chess_vocabulary: &ChessVocabulary) {
         let Some(move_info) = self.moves.pop() else {
             return;
         };
@@ -568,110 +572,88 @@ impl ChessGameEngine {
                 }
             }
         }
+
+        self.optimize(chess_vocabulary);
+    }
+
+    fn collect_attack_squares(&mut self, chess_vocabulary: &ChessVocabulary) {
+        self.optimized_data.attack_squares.clear();
+
+        for (origin_cell, square) in self.board.squares() {
+            let Square::Occupied(chess_piece) = square else {
+                continue;
+            };
+
+            let Some(asset) = chess_vocabulary.load_piece_asset(&chess_piece.name) else {
+                warn!("The asset of chess piece is absent!");
+                continue;
+            };
+
+            for movement_rule in &asset.definition.movement_rules {
+                self.optimized_data.attack_squares.extend(
+                    &chess_piece.color,
+                    movement_rule.generate_attack_squares(&origin_cell, chess_piece, self),
+                );
+            }
+        }
     }
 
     fn is_move_legal(
         &mut self,
         origin_cell: &BoardCell,
         candidate_move: &CandidateMove,
-        piece_storage: &ChessPieceStorage,
-        chess_piece_assets: &Assets<ChessPieceAsset>,
+        chess_vocabulary: &ChessVocabulary,
     ) -> bool {
-        if self.make_move(origin_cell, candidate_move).is_err() {
+        if self
+            .make_move(origin_cell, candidate_move, chess_vocabulary)
+            .is_err()
+        {
             return false;
         }
 
+        let mut is_legal = true;
         let inactive_color = self.active_color.opposite();
 
-        let important_squares: Vec<_> = self
-            .board
-            .squares()
-            .filter_map(|(cell, square)| match square {
-                Square::Vacant => None,
-                Square::Occupied(chess_piece) => {
-                    let Some(asset) =
-                        piece_storage.load_piece_asset(&chess_piece.name, chess_piece_assets)
-                    else {
-                        warn!("The asset of chess piece is absent!");
-                        return None;
-                    };
+        for (cell, square) in self.board.squares() {
+            let Square::Occupied(chess_piece) = square else {
+                continue;
+            };
 
-                    if chess_piece.color == inactive_color && asset.definition.is_vip {
-                        Some(cell)
-                    } else {
-                        None
-                    }
-                }
-            })
-            .collect();
+            if chess_piece.color != inactive_color {
+                continue;
+            }
 
-        let attacking_pieces: Vec<_> = self
-            .board
-            .squares()
-            .filter_map(|(cell, square)| match square {
-                Square::Vacant => None,
-                Square::Occupied(chess_piece) => {
-                    if chess_piece.color == self.active_color {
-                        Some((cell, chess_piece))
-                    } else {
-                        None
-                    }
-                }
-            })
-            .collect();
+            let Some(asset) = chess_vocabulary.load_piece_asset(&chess_piece.name) else {
+                warn!("The asset of chess piece is absent!");
+                continue;
+            };
 
-        let is_illegal = attacking_pieces
-            .into_iter()
-            .any(|(origin_cell, chess_piece)| {
-                let Some(asset) =
-                    piece_storage.load_piece_asset(&chess_piece.name, chess_piece_assets)
-                else {
-                    warn!("The asset of chess piece is absent!");
-                    return false;
-                };
+            if asset.definition.is_vip
+                && self
+                    .optimized_data
+                    .attack_squares
+                    .is_attacking(&chess_piece.color, &cell)
+            {
+                is_legal = false;
+                break;
+            }
+        }
 
-                asset
-                    .definition
-                    .movement_rules
-                    .iter()
-                    .flat_map(|movement_rule| {
-                        movement_rule.generate_candidate_squares(&origin_cell, chess_piece, self)
-                    })
-                    .any(|candidate_move| {
-                        candidate_move
-                            .capture
-                            .as_ref()
-                            .is_some_and(|capture_behavior| match capture_behavior {
-                                pieces::CaptureBehavior::DoNothing => false,
-                                pieces::CaptureBehavior::RemovePiece(target) => self
-                                    .find_capture_target(
-                                        &origin_cell,
-                                        target,
-                                        &candidate_move.target_square,
-                                    )
-                                    .is_ok_and(|target_square| {
-                                        important_squares.contains(&target_square)
-                                    }),
-                            })
-                    })
-            });
+        self.unmake_move(chess_vocabulary);
 
-        self.unmake_move();
-
-        !is_illegal
+        is_legal
     }
 
     pub fn generate_legal_moves(
         &mut self,
         cell: BoardCell,
-        piece_storage: &ChessPieceStorage,
-        chess_piece_assets: &Assets<ChessPieceAsset>,
+        chess_vocabulary: &ChessVocabulary,
     ) -> Vec<CandidateMove> {
         let Square::Occupied(piece) = self.board[&cell].clone() else {
             return vec![];
         };
 
-        let Some(asset) = piece_storage.load_piece_asset(&piece.name, chess_piece_assets) else {
+        let Some(asset) = chess_vocabulary.load_piece_asset(&piece.name) else {
             warn!("The asset of chess piece is absent!");
             return vec![];
         };
@@ -680,14 +662,12 @@ impl ChessGameEngine {
             .definition
             .movement_rules
             .iter()
-            .flat_map(|movement_rule| movement_rule.generate_candidate_squares(&cell, &piece, self))
+            .flat_map(|movement_rule| movement_rule.generate_candidate_moves(&cell, &piece, self))
             .collect();
 
         candidates
             .into_iter()
-            .filter(|candidate_move| {
-                self.is_move_legal(&cell, candidate_move, piece_storage, chess_piece_assets)
-            })
+            .filter(|candidate_move| self.is_move_legal(&cell, candidate_move, chess_vocabulary))
             .collect()
     }
 
@@ -779,6 +759,10 @@ impl ChessGameEngine {
             }
         })
     }
+
+    fn optimize(&mut self, chess_vocabulary: &ChessVocabulary) {
+        self.collect_attack_squares(chess_vocabulary);
+    }
 }
 
 impl Default for ChessGameEngine {
@@ -793,6 +777,7 @@ impl Default for ChessGameEngine {
             halfmove_number: NonZeroU32::new(1).unwrap(),
             board: ChessBoard::default(),
             moves: vec![],
+            optimized_data: OptimizedData::default(),
         }
     }
 }
@@ -858,6 +843,7 @@ impl From<InitialGameInformation> for ChessGameEngine {
             halfmove_number,
             board: ChessBoard::from(&information.pieces),
             moves: vec![],
+            optimized_data: OptimizedData::default(),
         }
     }
 }
@@ -1186,6 +1172,41 @@ impl From<&HashMap<BoardCell, ChessPiece>> for ChessBoard {
         }
 
         board
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct OptimizedData {
+    pub attack_squares: AttackSquares,
+}
+
+#[derive(Clone, Default)]
+struct AttackSquares {
+    white: HashSet<BoardCell>,
+    black: HashSet<BoardCell>,
+}
+
+impl AttackSquares {
+    fn clear(&mut self) {
+        self.white.clear();
+        self.black.clear();
+    }
+
+    fn extend<I>(&mut self, for_side: &ChessPieceColor, squares: I)
+    where
+        I: IntoIterator<Item = BoardCell>,
+    {
+        match for_side {
+            ChessPieceColor::Black => self.black.extend(squares),
+            ChessPieceColor::White => self.white.extend(squares),
+        }
+    }
+
+    fn is_attacking(&self, piece_color: &ChessPieceColor, cell: &BoardCell) -> bool {
+        match piece_color {
+            ChessPieceColor::Black => self.white.contains(cell),
+            ChessPieceColor::White => self.black.contains(cell),
+        }
     }
 }
 

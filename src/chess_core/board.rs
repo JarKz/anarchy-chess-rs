@@ -2,7 +2,7 @@ use bevy::{platform::collections::HashMap, prelude::*, sprite::Anchor, window::W
 use derive_more::Display;
 use serde::Deserialize;
 
-use crate::chess_core::{BOARD_Z, BoardEntities};
+use crate::chess_core::{BOARD_Z, BoardEntities, pieces::Vector};
 
 /// The pluign of the chess board.
 ///
@@ -111,6 +111,26 @@ pub struct BoardCell {
 impl From<(Column, Row)> for BoardCell {
     fn from((col, row): (Column, Row)) -> Self {
         Self { col, row }
+    }
+}
+
+impl std::ops::Add<Vector> for BoardCell {
+    type Output = Option<Self>;
+    fn add(self, vector: Vector) -> Self::Output {
+        Some(Self {
+            col: (self.col.clone() + vector.x())?,
+            row: (self.row.clone() + vector.y())?,
+        })
+    }
+}
+
+impl std::ops::Add<&Vector> for BoardCell {
+    type Output = Option<Self>;
+    fn add(self, vector: &Vector) -> Self::Output {
+        Some(Self {
+            col: (self.col.clone() + vector.x())?,
+            row: (self.row.clone() + vector.y())?,
+        })
     }
 }
 

@@ -6,6 +6,7 @@ ChessPieceDefinition(
 
     movement_rules: [
         MovementRule(
+            move_type: Attack,
             conditions: [],
             on_obstruction: ObstructionBehavior(
                 on_ally: [
@@ -106,42 +107,172 @@ ChessPieceDefinition(
                 ),
             ],
         ),
-        // MovementRule(
-        //     conditions: [
-        //         Equal(SelfColor, Color(White)),
-        //         IsTrue(State(White("kingside_castling"))),
-        //         // TODO: check whether the squares King passing are not under attack
-        //         // and they're empty.
-        //         // TODO: also need to figure out, is the king under check or not (under
-        //         // attack).
-        //     ],
-        //     on_obstruction: ObstructionBehavior(
-        //         on_ally: [
-        //             Discard,
-        //         ],
-        //         on_enemy: [
-        //             Discard,
-        //         ],
-        //         on_empty: [
-        //             Continue,
-        //         ],
-        //     ),
-        //     on_capture: DoNothing,
-        //     generators: [
-        //         Vector(
-        //             direction: (
-        //                 2,
-        //                 0,
-        //             ),
-        //             max_distance: Times(1),
-        //         ),
-        //     ],
-        //     actions: [
-        //         MoveSelf,
-        //     ],
-        // ),
-        // TODO: implement kingside castling
-        // TODO: implement queenside castling
+        MovementRule(
+            move_type: Special,
+            conditions: [
+                Equal(SelfColor, Color(White)),
+                IsTrue(State(White("kingside_castling"))),
+                Not(IsUnderAttack(Square(Origin))),
+                Not(IsUnderAttack(Square(OffsetFromOrigin((1, 0))))),
+                Not(IsUnderAttack(Square(Target))),
+                IsEmpty(Square(OffsetFromOrigin((1, 0)))),
+                IsEmpty(Square(Target))
+            ],
+            on_obstruction: ObstructionBehavior(
+                on_ally: [
+                    Discard,
+                ],
+                on_enemy: [
+                    Discard,
+                ],
+                on_empty: [
+                    Continue,
+                ],
+            ),
+            on_capture: DoNothing,
+            generators: [
+                Vector(
+                    direction: (
+                        2,
+                        0,
+                    ),
+                    max_distance: Times(1),
+                ),
+            ],
+            actions: [
+                MoveSelf,
+                Move(
+                    from: "h1",
+                    to: "f1"
+                ),
+                RemoveState(White("kingside_castling"))
+            ],
+        ),
+        MovementRule(
+            move_type: Special,
+            conditions: [
+                Equal(SelfColor, Color(White)),
+                IsTrue(State(White("queenside_castling"))),
+                Not(IsUnderAttack(Square(Origin))),
+                Not(IsUnderAttack(Square(OffsetFromOrigin((-1, 0))))),
+                Not(IsUnderAttack(Square(Target))),
+                IsEmpty(Square(OffsetFromOrigin((-1, 0)))),
+                IsEmpty(Square(Target)),
+                IsEmpty(Square(OffsetFromOrigin((-3, 0)))),
+            ],
+            on_obstruction: ObstructionBehavior(
+                on_ally: [
+                    Discard,
+                ],
+                on_enemy: [
+                    Discard,
+                ],
+                on_empty: [
+                    Continue,
+                ],
+            ),
+            on_capture: DoNothing,
+            generators: [
+                Vector(
+                    direction: (
+                        -2,
+                        0,
+                    ),
+                    max_distance: Times(1),
+                ),
+            ],
+            actions: [
+                MoveSelf,
+                Move(
+                    from: "a1",
+                    to: "d1"
+                ),
+                RemoveState(White("queenside_castling"))
+            ],
+        ),
+        MovementRule(
+            move_type: Special,
+            conditions: [
+                Equal(SelfColor, Color(Black)),
+                IsTrue(State(Black("kingside_castling"))),
+                Not(IsUnderAttack(Square(Origin))),
+                Not(IsUnderAttack(Square(OffsetFromOrigin((1, 0))))),
+                Not(IsUnderAttack(Square(Target))),
+                IsEmpty(Square(OffsetFromOrigin((1, 0)))),
+                IsEmpty(Square(Target))
+            ],
+            on_obstruction: ObstructionBehavior(
+                on_ally: [
+                    Discard,
+                ],
+                on_enemy: [
+                    Discard,
+                ],
+                on_empty: [
+                    Continue,
+                ],
+            ),
+            on_capture: DoNothing,
+            generators: [
+                Vector(
+                    direction: (
+                        2,
+                        0,
+                    ),
+                    max_distance: Times(1),
+                ),
+            ],
+            actions: [
+                MoveSelf,
+                Move(
+                    from: "h8",
+                    to: "f8"
+                ),
+                RemoveState(Black("kingside_castling"))
+            ],
+        ),
+        MovementRule(
+            move_type: Special,
+            conditions: [
+                Equal(SelfColor, Color(Black)),
+                IsTrue(State(Black("queenside_castling"))),
+                Not(IsUnderAttack(Square(Origin))),
+                Not(IsUnderAttack(Square(OffsetFromOrigin((-1, 0))))),
+                Not(IsUnderAttack(Square(Target))),
+                IsEmpty(Square(OffsetFromOrigin((-1, 0)))),
+                IsEmpty(Square(Target)),
+                IsEmpty(Square(OffsetFromOrigin((-3, 0)))),
+            ],
+            on_obstruction: ObstructionBehavior(
+                on_ally: [
+                    Discard,
+                ],
+                on_enemy: [
+                    Discard,
+                ],
+                on_empty: [
+                    Continue,
+                ],
+            ),
+            on_capture: DoNothing,
+            generators: [
+                Vector(
+                    direction: (
+                        -2,
+                        0,
+                    ),
+                    max_distance: Times(1),
+                ),
+            ],
+            actions: [
+                MoveSelf,
+                Move(
+                    from: "a8",
+                    to: "d8"
+                ),
+                RemoveState(Black("queenside_castling"))
+            ],
+        ),
     ],
     images: ChessPieceImages(
         white: "white_king.svg",

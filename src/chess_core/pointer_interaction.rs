@@ -315,11 +315,8 @@ fn on_piece_drag(
 
     match &mut *pointer_interaction {
         PointerInteraction::Idle => {
-            let candidates = chess_game_engine.generate_legal_moves(
-                selected_cell.clone(),
-                &board_and_pieces.piece_storage,
-                &board_and_pieces.chess_piece_assets,
-            );
+            let candidates = chess_game_engine
+                .generate_legal_moves(selected_cell.clone(), &board_and_pieces.chess_vocabulary);
 
             commands.trigger(SpawnActionMarks {
                 cells: candidates
@@ -405,18 +402,21 @@ fn process_piece_move(
     mut commands: Commands,
     mut message_broker: PieceMessageBroker,
 
-    board_geometry: Res<BoardGeometry>,
-    mut board_entities: ResMut<BoardEntities>,
+    mut board_and_pieces: BoardAndPieces,
 
     mut chess_game_engine: ResMut<ChessGameEngine>,
 ) {
     let move_info = chess_game_engine
-        .make_move(&event.origin_cell, &event.candidate)
+        .make_move(
+            &event.origin_cell,
+            &event.candidate,
+            &board_and_pieces.chess_vocabulary,
+        )
         .expect("The move is legal");
 
-    board_entities.process_moves(
+    board_and_pieces.entities.process_moves(
         move_info,
-        &board_geometry,
+        &board_and_pieces.geometry,
         &event.origin_cell,
         event.origin_piece_translation,
         &mut message_broker,
