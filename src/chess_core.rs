@@ -388,107 +388,33 @@ impl ChessGameEngine {
                         });
                     };
 
+                    let asset = chess_vocabulary
+                        .load_piece_asset(&target_piece.name)
+                        .expect("The piece definition expected to be loaded.");
+
                     changes.push(ChessGameChange::PieceRemoved {
-                        piece: target_piece,
-                        from: target_cell,
-                    })
+                        piece: target_piece.clone(),
+                        from: target_cell.clone(),
+                    });
+
+                    self.perform_actions(
+                        &target_piece,
+                        &target_cell,
+                        &target_cell,
+                        &asset.definition.on_removed,
+                        &mut changes,
+                    );
                 }
             }
         }
 
-        for action in &candidate_move.actions {
-            match action {
-                pieces::Action::MoveSelf => {
-                    // INFO: there's not so much verifications because engine assumes that the move
-                    // definition is perfectly valid and check only at debug release.
-                    debug_assert!(self.board[&candidate_move.target_square].is_vacant());
-                    self.board[&candidate_move.target_square] = self.board[origin_cell].take();
-
-                    changes.push(ChessGameChange::PieceMoved {
-                        from: origin_cell.clone(),
-                        to: candidate_move.target_square.clone(),
-                    });
-                }
-                pieces::Action::Move { from, to } => {
-                    // INFO: there's not so much verifications because engine assumes that the move
-                    // definition is perfectly valid and check only at debug release.
-                    debug_assert!(self.board[to].is_vacant());
-                    self.board[to] = self.board[from].take();
-
-                    changes.push(ChessGameChange::PieceMoved {
-                        from: from.clone(),
-                        to: to.clone(),
-                    });
-                }
-                pieces::Action::RemoveState(state_key) => {
-                    if let Some(state_value) = self.states.remove(state_key.clone()) {
-                        changes.push(ChessGameChange::RemovedState {
-                            state_key: state_key.clone(),
-                            state_value,
-                        })
-                    }
-                }
-                pieces::Action::RemoveStateIf { name, conditions } => {
-                    if conditions.iter().all(|condition| {
-                        condition.is_met(
-                            pieces::ConditionCheckContext {
-                                piece: &piece,
-                                origin_cell,
-                                target_cell: &candidate_move.target_square,
-                                generation_type: None
-                            },
-                            self,
-                        )
-                    }) && let Some(state_value) = self.states.remove(name.clone())
-                    {
-                        changes.push(ChessGameChange::RemovedState {
-                            state_key: name.clone(),
-                            state_value,
-                        })
-                    }
-                }
-                pieces::Action::AddState {
-                    name,
-                    value,
-                    lifetime,
-                } => {
-                    let state_value = StateValue {
-                        value: value
-                            .encode_to_string(
-                                pieces::ConditionCheckContext {
-                                    piece: &piece,
-                                    origin_cell,
-                                    target_cell: &candidate_move.target_square,
-                                    generation_type: None
-                                },
-                                self,
-                            )
-                            .into_boxed_str(),
-                        lifetime: match lifetime {
-                            pieces::StateLifetimeDeclaration::Eternal => StateLifetime::Eternal,
-                            pieces::StateLifetimeDeclaration::Halfmoves(halfmoves_count) => {
-                                StateLifetime::HalfmoveNumber(
-                                    self.halfmove_number.saturating_add(halfmoves_count.get()),
-                                )
-                            }
-                        },
-                    };
-
-                    if let Some(state_value) = self.states.insert(name.clone(), state_value.clone())
-                    {
-                        changes.push(ChessGameChange::RemovedState {
-                            state_key: name.clone(),
-                            state_value,
-                        })
-                    }
-
-                    changes.push(ChessGameChange::AddedState {
-                        state_key: name.clone(),
-                        state_value,
-                    })
-                }
-            }
-        }
+        self.perform_actions(
+            &piece,
+            origin_cell,
+            &candidate_move.target_square,
+            &candidate_move.actions,
+            &mut changes,
+        );
 
         while let Some((name, value)) = self.states.peek() {
             match value.lifetime {
@@ -576,6 +502,109 @@ impl ChessGameEngine {
         }
 
         self.optimize(chess_vocabulary);
+    }
+
+    fn perform_actions(
+        &mut self,
+        piece: &ChessPiece,
+        origin_cell: &BoardCell,
+        target_cell: &BoardCell,
+        actions: &[pieces::Action],
+        changes: &mut Vec<ChessGameChange>,
+    ) {
+        for action in actions {
+            match action {
+                pieces::Action::MoveSelf => {
+                    // INFO: there's not so much verifications because engine assumes that the move
+                    // definition is perfectly valid and check only at debug release.
+                    debug_assert!(self.board[target_cell].is_vacant());
+                    self.board[target_cell] = self.board[origin_cell].take();
+
+                    changes.push(ChessGameChange::PieceMoved {
+                        from: origin_cell.clone(),
+                        to: target_cell.clone(),
+                    });
+                }
+                pieces::Action::Move { from, to } => {
+                    // INFO: there's not so much verifications because engine assumes that the move
+                    // definition is perfectly valid and check only at debug release.
+                    debug_assert!(self.board[to].is_vacant());
+                    self.board[to] = self.board[from].take();
+
+                    changes.push(ChessGameChange::PieceMoved {
+                        from: from.clone(),
+                        to: to.clone(),
+                    });
+                }
+                pieces::Action::RemoveState(state_key) => {
+                    if let Some(state_value) = self.states.remove(state_key.clone()) {
+                        changes.push(ChessGameChange::RemovedState {
+                            state_key: state_key.clone(),
+                            state_value,
+                        })
+                    }
+                }
+                pieces::Action::RemoveStateIf { name, conditions } => {
+                    if conditions.iter().all(|condition| {
+                        condition.is_met(
+                            pieces::ConditionCheckContext {
+                                piece,
+                                origin_cell,
+                                target_cell,
+                                generation_type: None,
+                            },
+                            self,
+                        )
+                    }) && let Some(state_value) = self.states.remove(name.clone())
+                    {
+                        changes.push(ChessGameChange::RemovedState {
+                            state_key: name.clone(),
+                            state_value,
+                        })
+                    }
+                }
+                pieces::Action::AddState {
+                    name,
+                    value,
+                    lifetime,
+                } => {
+                    let state_value = StateValue {
+                        value: value
+                            .encode_to_string(
+                                pieces::ConditionCheckContext {
+                                    piece,
+                                    origin_cell,
+                                    target_cell,
+                                    generation_type: None,
+                                },
+                                self,
+                            )
+                            .into_boxed_str(),
+                        lifetime: match lifetime {
+                            pieces::StateLifetimeDeclaration::Eternal => StateLifetime::Eternal,
+                            pieces::StateLifetimeDeclaration::Halfmoves(halfmoves_count) => {
+                                StateLifetime::HalfmoveNumber(
+                                    self.halfmove_number.saturating_add(halfmoves_count.get()),
+                                )
+                            }
+                        },
+                    };
+
+                    if let Some(state_value) = self.states.insert(name.clone(), state_value.clone())
+                    {
+                        changes.push(ChessGameChange::RemovedState {
+                            state_key: name.clone(),
+                            state_value,
+                        })
+                    }
+
+                    changes.push(ChessGameChange::AddedState {
+                        state_key: name.clone(),
+                        state_value,
+                    })
+                }
+            }
+        }
     }
 
     fn collect_attack_squares(&mut self, chess_vocabulary: &ChessVocabulary) {

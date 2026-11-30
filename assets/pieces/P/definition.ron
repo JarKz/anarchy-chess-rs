@@ -1,7 +1,11 @@
 ChessPieceDefinition(
     short_name: "P",
     full_name: "Pawn",
+
     is_vip: false,
+
+    on_removed: [],
+
     movement_rules: [
         // Side attacks on white
         MovementRule(

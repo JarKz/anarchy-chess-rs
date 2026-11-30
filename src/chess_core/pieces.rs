@@ -182,6 +182,10 @@ pub struct ChessPieceDefinition {
     /// VIP — very important piece.
     pub is_vip: bool,
 
+    /// The action list that should be triggered when a piece has removed
+    /// from the board.
+    pub on_removed: Vec<Action>,
+
     /// The list of movement rules of the chess pieces.
     pub movement_rules: Vec<MovementRule>,
 

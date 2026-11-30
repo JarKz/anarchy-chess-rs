@@ -4,6 +4,61 @@ ChessPieceDefinition(
 
     is_vip: false,
 
+    on_removed: [
+        RemoveStateIf(
+            name: White("kingside_castling"),
+            conditions: [
+                Equal(
+                    SelfColor,
+                    Color(White)
+                ),
+                Equal(
+                    Square(Origin),
+                    Square(Explicit("h1"))
+                ),
+            ],
+        ),
+        RemoveStateIf(
+            name: White("queenside_castling"),
+            conditions: [
+                Equal(
+                    SelfColor,
+                    Color(White)
+                ),
+                Equal(
+                    Square(Origin),
+                    Square(Explicit("a1"))
+                ),
+            ],
+        ),
+        RemoveStateIf(
+            name: Black("kingside_castling"),
+            conditions: [
+                Equal(
+                    SelfColor,
+                    Color(Black)
+                ),
+                Equal(
+                    Square(Origin),
+                    Square(Explicit("h8"))
+                ),
+            ],
+        ),
+        RemoveStateIf(
+            name: Black("queenside_castling"),
+            conditions: [
+                Equal(
+                    SelfColor,
+                    Color(Black)
+                ),
+                Equal(
+                    Square(Origin),
+                    Square(Explicit("a8"))
+                ),
+            ],
+        ),
+    ],
+
     movement_rules: [
         MovementRule(
             move_type: Attack,
@@ -56,30 +111,54 @@ ChessPieceDefinition(
                 RemoveStateIf(
                     name: White("kingside_castling"),
                     conditions: [
-                        Equal(SelfColor, Color(White)),
-                        Equal(Square(Origin), Square(Explicit("h1")))
-                    ]
+                        Equal(
+                            SelfColor,
+                            Color(White)
+                        ),
+                        Equal(
+                            Square(Origin),
+                            Square(Explicit("h1"))
+                        ),
+                    ],
                 ),
                 RemoveStateIf(
                     name: White("queenside_castling"),
                     conditions: [
-                        Equal(SelfColor, Color(White)),
-                        Equal(Square(Origin), Square(Explicit("a1")))
-                    ]
+                        Equal(
+                            SelfColor,
+                            Color(White)
+                        ),
+                        Equal(
+                            Square(Origin),
+                            Square(Explicit("a1"))
+                        ),
+                    ],
                 ),
                 RemoveStateIf(
                     name: Black("kingside_castling"),
                     conditions: [
-                        Equal(SelfColor, Color(Black)),
-                        Equal(Square(Origin), Square(Explicit("h8")))
-                    ]
+                        Equal(
+                            SelfColor,
+                            Color(Black)
+                        ),
+                        Equal(
+                            Square(Origin),
+                            Square(Explicit("h8"))
+                        ),
+                    ],
                 ),
                 RemoveStateIf(
                     name: Black("queenside_castling"),
                     conditions: [
-                        Equal(SelfColor, Color(Black)),
-                        Equal(Square(Origin), Square(Explicit("a8")))
-                    ]
+                        Equal(
+                            SelfColor,
+                            Color(Black)
+                        ),
+                        Equal(
+                            Square(Origin),
+                            Square(Explicit("a8"))
+                        ),
+                    ],
                 ),
             ],
         ),

@@ -4,6 +4,8 @@ ChessPieceDefinition(
 
     is_vip: false,
 
+    on_removed: [],
+
     movement_rules: [
         MovementRule(
             move_type: Attack,
