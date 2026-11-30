@@ -249,6 +249,7 @@ impl MovementRule {
                 piece,
                 chess_game_engine,
                 generator,
+                MoveGenerationType::CandidateMoves,
             ));
         }
 
@@ -274,6 +275,7 @@ impl MovementRule {
                             piece,
                             chess_game_engine,
                             generator,
+                            MoveGenerationType::AttackSquares,
                         )
                     })
                     .map(|candidate| candidate.target_square),
@@ -289,6 +291,7 @@ impl MovementRule {
         piece: &ChessPiece,
         chess_game_engine: &ChessGameEngine,
         generator: &MoveGenerator,
+        generation_type: MoveGenerationType,
     ) -> Vec<CandidateMove> {
         let mut candidates = vec![];
 
@@ -299,6 +302,7 @@ impl MovementRule {
                         origin_cell,
                         target_cell: &square,
                         piece,
+                        generation_type: Some(&generation_type),
                     },
                     chess_game_engine,
                 )
@@ -407,6 +411,9 @@ pub enum Condition {
 
     /// Returns true if the square under an attack.
     IsUnderAttack(Value),
+
+    /// Ignores when a move generator tries to generate attack squares.
+    IgnoreAtAttackGeneration(Box<Condition>),
 }
 
 impl Condition {
@@ -513,6 +520,12 @@ impl Condition {
                 | Value::SelfColor
                 | Value::Color(_) => false,
             },
+            Condition::IgnoreAtAttackGeneration(condition) => {
+                condition_check_context
+                    .generation_type
+                    .is_some_and(MoveGenerationType::is_attack_squares)
+                    || condition.is_met(condition_check_context, chess_game_engine)
+            }
         }
     }
 }
@@ -522,6 +535,19 @@ pub struct ConditionCheckContext<'a> {
     pub origin_cell: &'a BoardCell,
     pub target_cell: &'a BoardCell,
     pub piece: &'a ChessPiece,
+    pub generation_type: Option<&'a MoveGenerationType>,
+}
+
+#[derive(Clone)]
+pub enum MoveGenerationType {
+    CandidateMoves,
+    AttackSquares,
+}
+
+impl MoveGenerationType {
+    fn is_attack_squares(&self) -> bool {
+        matches!(self, MoveGenerationType::AttackSquares)
+    }
 }
 
 /// The move generator generates candidate squares.

@@ -435,6 +435,7 @@ impl ChessGameEngine {
                                 piece: &piece,
                                 origin_cell,
                                 target_cell: &candidate_move.target_square,
+                                generation_type: None
                             },
                             self,
                         )
@@ -458,6 +459,7 @@ impl ChessGameEngine {
                                     piece: &piece,
                                     origin_cell,
                                     target_cell: &candidate_move.target_square,
+                                    generation_type: None
                                 },
                                 self,
                             )
@@ -1181,7 +1183,7 @@ pub struct OptimizedData {
 }
 
 #[derive(Clone, Default)]
-struct AttackSquares {
+pub struct AttackSquares {
     white: HashSet<BoardCell>,
     black: HashSet<BoardCell>,
 }

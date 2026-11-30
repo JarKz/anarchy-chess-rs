@@ -11,7 +11,7 @@ ChessPieceDefinition(
                     SelfColor,
                     Color(White)
                 ),
-                Not(IsEmpty(Square(Target))),
+                IgnoreAtAttackGeneration(Not(IsEmpty(Square(Target)))),
             ],
             on_obstruction: ObstructionBehavior(
                 on_ally: [
@@ -226,7 +226,7 @@ ChessPieceDefinition(
                     SelfColor,
                     Color(Black)
                 ),
-                Not(IsEmpty(Square(Target))),
+                IgnoreAtAttackGeneration(Not(IsEmpty(Square(Target)))),
             ],
             on_obstruction: ObstructionBehavior(
                 on_ally: [
