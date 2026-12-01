@@ -14,6 +14,7 @@ use priority_queue::PriorityQueue;
 use serde::Deserialize;
 
 use crate::{
+    animation_functions::EaseInCubic,
     chess_core::{
         board::{
             AsIndex, BoardCell, BoardGeometry, CellPosition, ChessBoardPlugin, Column, Label, Row,
@@ -22,7 +23,7 @@ use crate::{
             CandidateMove, CaptureTarget, ChessPiece, ChessPieceColor, ChessPiecesPlugin,
             ChessVocabulary, PiecesResourceState, Vector,
         },
-        pointer_interaction::{PieceMessageBroker, PointerInteractionPlugin},
+        pointer_interaction::{PieceMessageBroker, PointerInteractionPlugin, TriggerRippleEffect},
     },
     fen::{self, InitialGameInformation},
 };
@@ -261,13 +262,17 @@ fn animate_piece(
 
         move_animation.elapsed = (move_animation.elapsed + time_delta).min(move_animation.duration);
 
-        let translation = move_animation.origin
-            + (target - move_animation.origin) * (move_animation.elapsed / move_animation.duration);
+        let progress = move_animation.elapsed / move_animation.duration;
+        let translation =
+            move_animation.origin + (target - move_animation.origin) * progress.ease_in_cubic();
 
         transform.translation = translation.extend(transform.translation.z);
 
         if move_animation.elapsed == move_animation.duration {
             commands.entity(piece_entity).remove::<PieceMoveAnimation>();
+            commands.trigger(TriggerRippleEffect {
+                on_cell: move_animation.target_cell.clone(),
+            });
         }
     }
 }

@@ -5,13 +5,18 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     platform::collections::HashMap,
     prelude::*,
+    render::render_resource::AsBindGroup,
+    sprite_render::{Material2d, Material2dPlugin},
 };
 
-use crate::chess_core::{
-    BOARD_MARKS_Z, BoardAndPieces, BoardEntities, ChessGameEngine, DRAGGING_PIECE_Z,
-    HIGHLIGHT_ARROW_Z, OUTLINE_MARK_Z, PIECE_Z, PieceMoved, PieceRemoved, Square,
-    board::{AsIndex, BoardCell, BoardGeometry, CellPosition},
-    pieces::CandidateMove,
+use crate::{
+    animation_functions::EaseOutSine,
+    chess_core::{
+        BOARD_MARKS_Z, BoardAndPieces, BoardEntities, ChessGameEngine, DRAGGING_PIECE_Z,
+        HIGHLIGHT_ARROW_Z, OUTLINE_MARK_Z, PIECE_Z, PieceMoved, PieceRemoved, Square,
+        board::{AsIndex, BoardCell, BoardGeometry, CellPosition},
+        pieces::CandidateMove,
+    },
 };
 
 pub struct PointerInteractionPlugin;
@@ -21,12 +26,14 @@ impl Plugin for PointerInteractionPlugin {
         app.init_resource::<PointerInteraction>()
             .init_resource::<HoverCell>()
             .init_resource::<HighlightStorage>()
+            .add_plugins(Material2dPlugin::<RippleMaterial>::default())
             .add_systems(
                 Startup,
                 (
                     initialize_materials,
                     initialize_outline_marker,
                     initialize_board_highlights,
+                    initialize_ripple_resources,
                 )
                     .chain(),
             )
@@ -37,9 +44,11 @@ impl Plugin for PointerInteractionPlugin {
                         resize_outline_marker,
                         resize_action_marks,
                         resize_user_highlights,
+                        resize_ripples,
                     )
                         .run_if(resource_changed::<BoardGeometry>),
                     action_mark_appearance,
+                    animate_ripples,
                 ),
             )
             .add_systems(PostUpdate, (handle_mouse_interaction, move_dragging_piece))
@@ -50,6 +59,7 @@ impl Plugin for PointerInteractionPlugin {
             .add_observer(on_piece_release)
             .add_observer(process_piece_move)
             .add_observer(return_dragging_piece)
+            .add_observer(trigger_ripple_effect)
             .add_observer(register_highlight_start_cell)
             .add_observer(make_highlight)
             .add_observer(remove_user_hihglights);
@@ -144,6 +154,11 @@ struct ProcessPieceMove {
 
 #[derive(Event)]
 struct ReturnDraggingPiece;
+
+#[derive(Event)]
+pub struct TriggerRippleEffect {
+    pub on_cell: BoardCell,
+}
 
 #[derive(Event)]
 struct SpawnActionMarks {
@@ -510,6 +525,10 @@ fn return_dragging_piece(
     dragging_piece.transform.translation = board_geometry
         .cell_position(dragging_piece.cell)
         .extend(PIECE_Z);
+
+    commands.trigger(TriggerRippleEffect {
+        on_cell: dragging_piece.cell.clone(),
+    });
 }
 
 #[derive(Component)]
@@ -836,6 +855,120 @@ fn resize_user_highlights(
     let cell_size = board_geometry.cell_size();
 
     for (cell, mut transform) in user_highlights {
+        transform.translation = board_geometry.cell_position(cell).extend(BOARD_MARKS_Z);
+        transform.scale = Vec3::splat(cell_size);
+    }
+}
+
+#[derive(Resource)]
+struct RippleResources {
+    mesh: Handle<Mesh>,
+}
+
+fn initialize_ripple_resources(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
+    commands.insert_resource(RippleResources {
+        mesh: meshes.add(Rectangle::new(1.0, 1.0)),
+    });
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+struct RippleMaterial {
+    #[uniform(0)]
+    color: LinearRgba,
+
+    #[uniform(1)]
+    radius: f32,
+}
+
+impl Material2d for RippleMaterial {
+    fn fragment_shader() -> bevy::shader::ShaderRef {
+        "shaders/ripple.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> bevy::sprite_render::AlphaMode2d {
+        bevy::sprite_render::AlphaMode2d::Blend
+    }
+}
+
+#[derive(Component)]
+struct RippleEffect {
+    elapsed: f32,
+    duration: f32,
+    material: Handle<RippleMaterial>,
+}
+
+impl RippleEffect {
+    const ALPHA: f32 = 0.6;
+}
+
+fn trigger_ripple_effect(
+    event: On<TriggerRippleEffect>,
+
+    mut commands: Commands,
+    mut materials: ResMut<Assets<RippleMaterial>>,
+
+    board_geometry: Res<BoardGeometry>,
+    ripple_resources: Res<RippleResources>,
+) {
+    let translation = board_geometry
+        .cell_position(&event.on_cell)
+        .extend(BOARD_MARKS_Z);
+
+    let material = materials.add(RippleMaterial {
+        color: Color::srgba(0.5, 0.5, 0.5, RippleEffect::ALPHA).into(),
+        radius: 0.0,
+    });
+
+    commands.spawn((
+        event.on_cell.clone(),
+        Mesh2d(ripple_resources.mesh.clone()),
+        MeshMaterial2d(material.clone()),
+        RippleEffect {
+            elapsed: 0.0,
+            duration: 0.4,
+            material,
+        },
+        Transform::from_translation(translation)
+            .with_scale(Vec3::splat(board_geometry.cell_size())),
+    ));
+}
+
+fn animate_ripples(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut materials: ResMut<Assets<RippleMaterial>>,
+    ripples: Query<(Entity, &mut RippleEffect)>,
+) {
+    const MAX_RADIUS: f32 = 0.5 * std::f32::consts::SQRT_2;
+
+    for (entity, mut ripple) in ripples {
+        ripple.elapsed = (ripple.elapsed + time.delta_secs()).min(ripple.duration);
+
+        let progress = ripple.elapsed / ripple.duration;
+        let eased_progress = progress.ease_out_sine();
+
+        let alpha = RippleEffect::ALPHA * (1.0 - eased_progress);
+        let radius = MAX_RADIUS * eased_progress;
+
+        if let Some(mut material) = materials.get_mut(&ripple.material) {
+            material.color.alpha = alpha;
+            material.radius = radius;
+        }
+
+        if progress >= 1.0 {
+            commands.entity(entity).despawn();
+            materials.remove(&ripple.material);
+        }
+    }
+}
+
+fn resize_ripples(
+    board_geometry: Res<BoardGeometry>,
+    ripples: Query<(&BoardCell, &mut Transform), With<RippleEffect>>,
+) {
+    let cell_size = board_geometry.cell_size();
+
+    for (cell, mut transform) in ripples {
         transform.translation = board_geometry.cell_position(cell).extend(BOARD_MARKS_Z);
         transform.scale = Vec3::splat(cell_size);
     }

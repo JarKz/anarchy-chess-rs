@@ -5,6 +5,7 @@ use crate::chess_core::ChessCorePlugin;
 
 mod chess_core;
 mod fen;
+mod animation_functions;
 
 fn main() {
     App::new()
