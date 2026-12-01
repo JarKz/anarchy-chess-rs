@@ -1,12 +1,16 @@
 use bevy::{
+    asset::RenderAssetUsages,
+    color::palettes::css::{GREEN, RED},
     ecs::{query::QueryData, system::SystemParam},
+    mesh::{Indices, PrimitiveTopology},
+    platform::collections::HashMap,
     prelude::*,
 };
 
 use crate::chess_core::{
     BOARD_MARKS_Z, BoardAndPieces, BoardEntities, ChessGameEngine, DRAGGING_PIECE_Z,
-    OUTLINE_MARK_Z, PIECE_Z, PieceMoved, PieceRemoved, Square,
-    board::{BoardCell, BoardGeometry, CellPosition},
+    HIGHLIGHT_ARROW_Z, OUTLINE_MARK_Z, PIECE_Z, PieceMoved, PieceRemoved, Square,
+    board::{AsIndex, BoardCell, BoardGeometry, CellPosition},
     pieces::CandidateMove,
 };
 
@@ -16,14 +20,24 @@ impl Plugin for PointerInteractionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PointerInteraction>()
             .init_resource::<HoverCell>()
+            .init_resource::<HighlightStorage>()
             .add_systems(
                 Startup,
-                (initialize_materials, initialize_outline_marker).chain(),
+                (
+                    initialize_materials,
+                    initialize_outline_marker,
+                    initialize_board_highlights,
+                )
+                    .chain(),
             )
             .add_systems(
                 Update,
                 (
-                    (resize_outline_marker, resize_action_marks)
+                    (
+                        resize_outline_marker,
+                        resize_action_marks,
+                        resize_user_highlights,
+                    )
                         .run_if(resource_changed::<BoardGeometry>),
                     action_mark_appearance,
                 ),
@@ -35,7 +49,10 @@ impl Plugin for PointerInteractionPlugin {
             .add_observer(despawn_action_marks)
             .add_observer(on_piece_release)
             .add_observer(process_piece_move)
-            .add_observer(return_dragging_piece);
+            .add_observer(return_dragging_piece)
+            .add_observer(register_highlight_start_cell)
+            .add_observer(make_highlight)
+            .add_observer(remove_user_hihglights);
     }
 }
 
@@ -141,6 +158,19 @@ pub struct HoverCell {
     pub cell: Option<BoardCell>,
 }
 
+#[derive(Event)]
+struct RmbPressed {
+    position: Vec2,
+}
+
+#[derive(Event)]
+struct RmbReleased {
+    position: Vec2,
+}
+
+#[derive(Event)]
+struct RemoveUserHihglights;
+
 #[derive(Resource, Default)]
 pub enum PointerInteraction {
     #[default]
@@ -210,6 +240,12 @@ fn handle_mouse_interaction(
     } else if input.buttons.just_released(MouseButton::Left) {
         commands.trigger(LmbReleased { position });
     }
+
+    if input.buttons.just_pressed(MouseButton::Right) {
+        commands.trigger(RmbPressed { position });
+    } else if input.buttons.just_released(MouseButton::Right) {
+        commands.trigger(RmbReleased { position });
+    }
 }
 
 fn outline_square_on_hover(
@@ -276,6 +312,8 @@ fn on_piece_drag(
     let Some(selected_cell) = board_and_pieces.geometry.locate_cell(event.position) else {
         return;
     };
+
+    commands.trigger(RemoveUserHihglights);
 
     match &*pointer_interaction {
         PointerInteraction::WaitingMove {
@@ -598,5 +636,207 @@ fn resize_action_marks(
     for (mark, cell, mut transform) in action_marks {
         transform.translation = board_geometry.cell_position(cell).extend(BOARD_MARKS_Z);
         transform.scale = Vec3::splat(mark.scale_by_cell_size(board_geometry.cell_size()));
+    }
+}
+
+#[derive(Resource, Default)]
+struct BoardHighlights {
+    highlight_cell: Handle<Mesh>,
+
+    red_highlight: Handle<ColorMaterial>,
+    green_highlight: Handle<ColorMaterial>,
+
+    arrow_cache: HashMap<(BoardCell, BoardCell), Handle<Mesh>>,
+}
+
+impl BoardHighlights {
+    fn arrow(
+        &mut self,
+        start: &BoardCell,
+        end: &BoardCell,
+        meshes: &mut Assets<Mesh>,
+    ) -> Handle<Mesh> {
+        const SHAFT_WIDTH: f32 = 0.25;
+        const HEAD_WIDTH: f32 = 0.5;
+        const HEAD_LENGTH: f32 = 0.3;
+        const INDICES: [u32; 9] = [
+            // Shaft
+            0, 1, 2, //
+            0, 2, 3, // Arrowhead
+            4, 5, 6,
+        ];
+
+        if let Some(arrow_handle) = self.arrow_cache.get(&(start.clone(), end.clone())) {
+            return arrow_handle.clone();
+        }
+
+        let mut origin = vec2(0.0, 0.0);
+        let destination = vec2(end.col.as_index() as f32, -(end.row.as_index() as f32))
+            - vec2(start.col.as_index() as f32, -(start.row.as_index() as f32));
+
+        let direction = (destination - origin).normalize();
+        let perpendicular = Vec2::new(-direction.y, direction.x);
+
+        origin = direction * 0.4;
+
+        let head_base = destination - direction * HEAD_LENGTH;
+
+        let shaft_offset = perpendicular * (SHAFT_WIDTH / 2.0);
+        let head_offset = perpendicular * (HEAD_WIDTH / 2.0);
+
+        let positions = [
+            origin - shaft_offset,
+            head_base - shaft_offset,
+            head_base + shaft_offset,
+            origin + shaft_offset,
+            head_base - head_offset,
+            destination,
+            head_base + head_offset,
+        ];
+
+        let arrow_handle = meshes.add(
+            Mesh::new(
+                PrimitiveTopology::TriangleList,
+                RenderAssetUsages::default(),
+            )
+            .with_inserted_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                positions.map(|p| p.extend(HIGHLIGHT_ARROW_Z)).to_vec(),
+            )
+            .with_inserted_indices(Indices::U32(INDICES.to_vec())),
+        );
+
+        self.arrow_cache
+            .insert((start.clone(), end.clone()), arrow_handle.clone());
+
+        arrow_handle
+    }
+}
+
+#[derive(Resource, Default)]
+struct HighlightStorage {
+    start_cell: Option<BoardCell>,
+
+    highlighted_cells: HashMap<BoardCell, Entity>,
+    highlighted_arrows: HashMap<(BoardCell, BoardCell), Entity>,
+}
+
+fn initialize_board_highlights(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
+    commands.insert_resource(BoardHighlights {
+        highlight_cell: meshes.add(Rectangle::new(1.0, 1.0)),
+
+        red_highlight: materials.add(Color::from(RED.with_alpha(0.6))),
+        green_highlight: materials.add(Color::from(GREEN.with_alpha(0.6))),
+
+        arrow_cache: HashMap::new(),
+    });
+}
+
+fn register_highlight_start_cell(
+    event: On<RmbPressed>,
+    board_geometry: Res<BoardGeometry>,
+    mut highlight_storage: ResMut<HighlightStorage>,
+) {
+    highlight_storage.start_cell = board_geometry.locate_cell(event.position);
+}
+
+#[derive(Component)]
+struct HighlightedCell;
+
+#[derive(Component)]
+struct HighlightedArrow;
+
+fn make_highlight(
+    event: On<RmbReleased>,
+    mut commands: Commands,
+    board_geometry: Res<BoardGeometry>,
+    mut board_highlights: ResMut<BoardHighlights>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut highlight_storage: ResMut<HighlightStorage>,
+) {
+    let Some(start_cell) = highlight_storage.start_cell.clone() else {
+        return;
+    };
+
+    let Some(end_cell) = board_geometry.locate_cell(event.position) else {
+        highlight_storage.start_cell = None;
+        return;
+    };
+
+    let position = board_geometry.cell_position(&start_cell);
+
+    if start_cell == end_cell {
+        if let Some(entity) = highlight_storage.highlighted_cells.remove(&start_cell) {
+            commands.entity(entity).despawn();
+        } else {
+            highlight_storage.highlighted_cells.insert(
+                start_cell.clone(),
+                commands
+                    .spawn((
+                        HighlightedCell,
+                        start_cell,
+                        Mesh2d(board_highlights.highlight_cell.clone()),
+                        MeshMaterial2d(board_highlights.red_highlight.clone()),
+                        Transform::from_translation(position.extend(BOARD_MARKS_Z))
+                            .with_scale(Vec3::splat(board_geometry.cell_size())),
+                    ))
+                    .id(),
+            );
+        }
+    } else {
+        if let Some(entity) = highlight_storage
+            .highlighted_arrows
+            .remove(&(start_cell.clone(), end_cell.clone()))
+        {
+            commands.entity(entity).despawn();
+        } else {
+            highlight_storage.highlighted_arrows.insert(
+                (start_cell.clone(), end_cell.clone()),
+                commands
+                    .spawn((
+                        HighlightedArrow,
+                        start_cell.clone(),
+                        Mesh2d(board_highlights.arrow(&start_cell, &end_cell, &mut meshes)),
+                        MeshMaterial2d(board_highlights.green_highlight.clone()),
+                        Transform::from_translation(position.extend(HIGHLIGHT_ARROW_Z))
+                            .with_scale(Vec3::splat(board_geometry.cell_size())),
+                    ))
+                    .id(),
+            );
+        }
+    }
+}
+
+fn remove_user_hihglights(
+    _event: On<RemoveUserHihglights>,
+    mut commands: Commands,
+    mut highlight_storage: ResMut<HighlightStorage>,
+) {
+    for (_cell, entity) in std::mem::take(&mut highlight_storage.highlighted_cells) {
+        commands.entity(entity).despawn();
+    }
+
+    for (_start_end, entity) in std::mem::take(&mut highlight_storage.highlighted_arrows) {
+        commands.entity(entity).despawn();
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn resize_user_highlights(
+    board_geometry: Res<BoardGeometry>,
+    user_highlights: Query<
+        (&BoardCell, &mut Transform),
+        Or<(With<HighlightedCell>, With<HighlightedArrow>)>,
+    >,
+) {
+    let cell_size = board_geometry.cell_size();
+
+    for (cell, mut transform) in user_highlights {
+        transform.translation = board_geometry.cell_position(cell).extend(BOARD_MARKS_Z);
+        transform.scale = Vec3::splat(cell_size);
     }
 }
