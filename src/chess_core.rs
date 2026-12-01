@@ -23,7 +23,7 @@ use crate::{
             CandidateMove, CaptureTarget, ChessPiece, ChessPieceColor, ChessPiecesPlugin,
             ChessVocabulary, PiecesResourceState, Vector,
         },
-        pointer_interaction::{PieceMessageBroker, PointerInteractionPlugin, TriggerRippleEffect},
+        pointer_interaction::{PointerInteractionPlugin, TriggerRippleEffect},
     },
     fen::{self, InitialGameInformation},
 };
@@ -45,8 +45,8 @@ impl Plugin for ChessCorePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BoardEntities>()
             .init_resource::<ChessGameEngine>()
-            .add_message::<PieceRemoved>()
-            .add_message::<PieceMoved>()
+            .init_state::<BoardInputState>()
+            .init_resource::<MovingPieces>()
             .add_plugins(ChessBoardPlugin)
             .add_plugins(ChessPiecesPlugin)
             .add_plugins(PointerInteractionPlugin)
@@ -56,7 +56,15 @@ impl Plugin for ChessCorePlugin {
                 Update,
                 resize_pieces_on_board_resize.run_if(resource_changed::<BoardGeometry>),
             )
-            .add_systems(Update, (remove_piece, start_piece_animation, animate_piece));
+            .add_systems(
+                Update,
+                (
+                    increment_moved_pieces,
+                    animate_piece,
+                    decrement_moved_pieces,
+                ),
+            )
+            .add_observer(process_moves);
     }
 }
 
@@ -67,73 +75,65 @@ struct BoardEntities {
     pieces: HashMap<BoardCell, Entity>,
 }
 
-impl BoardEntities {
-    fn process_moves(
-        &mut self,
-        move_info: MoveInfo,
-        board_geometry: &BoardGeometry,
-        origin_cell: &BoardCell,
-        origin_piece_translation: Vec2,
-        piece_message_broker: &mut PieceMessageBroker,
-        commands: &mut Commands,
-    ) {
-        for change in move_info.changes {
-            match change {
-                ChessGameChange::PieceMoved { from, to } => {
-                    if &from == origin_cell {
-                        self.move_piece(
-                            &from,
-                            &to,
-                            origin_piece_translation,
-                            &mut piece_message_broker.piece_moved_writer,
-                            commands,
-                        );
+#[derive(States, Default, Debug, PartialEq, Eq, Hash, Clone)]
+pub enum BoardInputState {
+    #[default]
+    AwaitingInput,
+    ProcessingMoves,
+}
+
+#[derive(Resource, Default)]
+struct MovingPieces {
+    total: usize,
+}
+
+#[derive(Event)]
+pub struct ProcessMoves {
+    move_info: MoveInfo,
+    origin_cell: BoardCell,
+    origin_piece_translation: Option<Vec2>,
+}
+
+fn process_moves(
+    event: On<ProcessMoves>,
+
+    mut commands: Commands,
+
+    board_geometry: Res<BoardGeometry>,
+    mut board_entities: ResMut<BoardEntities>,
+) {
+    for change in &event.move_info.changes {
+        match change {
+            ChessGameChange::PieceMoved { from, to } => {
+                let Some(piece) = board_entities.pieces.remove(from) else {
+                    return;
+                };
+
+                debug_assert!(board_entities.pieces.insert(to.clone(), piece).is_none());
+                commands.entity(piece).insert(to.clone());
+
+                commands.entity(piece).insert(PieceMoveAnimation {
+                    origin: if from == &event.origin_cell {
+                        event
+                            .origin_piece_translation
+                            .unwrap_or_else(|| board_geometry.cell_position(from))
                     } else {
-                        self.move_piece(
-                            &from,
-                            &to,
-                            board_geometry.cell_position(&from),
-                            &mut piece_message_broker.piece_moved_writer,
-                            commands,
-                        );
-                    }
-                }
-                ChessGameChange::PieceRemoved { from, .. } => {
-                    self.remove_piece(&from, &mut piece_message_broker.piece_removed_writer);
-                }
-                ChessGameChange::AddedState { .. } | ChessGameChange::RemovedState { .. } => (),
+                        board_geometry.cell_position(from)
+                    },
+                    target_cell: to.clone(),
+                    elapsed: 0.0,
+                    duration: 0.3,
+                });
             }
+            ChessGameChange::PieceRemoved { from, .. } => {
+                let Some(piece) = board_entities.pieces.remove(from) else {
+                    return;
+                };
+
+                commands.entity(piece).despawn();
+            }
+            ChessGameChange::AddedState { .. } | ChessGameChange::RemovedState { .. } => (),
         }
-    }
-
-    fn move_piece(
-        &mut self,
-        from: &BoardCell,
-        to: &BoardCell,
-        piece_translation: Vec2,
-        message_writer: &mut MessageWriter<PieceMoved>,
-        commands: &mut Commands,
-    ) {
-        let Some(piece) = self.pieces.remove(from) else {
-            return;
-        };
-
-        debug_assert!(self.pieces.insert(to.clone(), piece).is_none());
-        commands.entity(piece).insert(to.clone());
-
-        message_writer.write(PieceMoved {
-            origin: piece_translation,
-            target_cell: to.clone(),
-            piece,
-        });
-    }
-
-    fn remove_piece(&mut self, from: &BoardCell, message_writer: &mut MessageWriter<PieceRemoved>) {
-        let Some(piece) = self.pieces.remove(from) else {
-            return;
-        };
-
-        message_writer.write(PieceRemoved { entity: piece });
     }
 }
 
@@ -210,43 +210,12 @@ fn resize_pieces<'a>(
     }
 }
 
-#[derive(Message)]
-pub struct PieceRemoved {
-    entity: Entity,
-}
-
-fn remove_piece(mut commands: Commands, mut message_reader: MessageReader<PieceRemoved>) {
-    for piece_removed in message_reader.read() {
-        commands.entity(piece_removed.entity).despawn();
-    }
-}
-
-#[derive(Message)]
-pub struct PieceMoved {
-    piece: Entity,
-    origin: Vec2,
-    target_cell: BoardCell,
-}
-
 #[derive(Component)]
 pub struct PieceMoveAnimation {
     origin: Vec2,
     target_cell: BoardCell,
     elapsed: f32,
     duration: f32,
-}
-
-fn start_piece_animation(mut commands: Commands, mut message_reader: MessageReader<PieceMoved>) {
-    for piece_moved in message_reader.read() {
-        commands
-            .entity(piece_moved.piece)
-            .insert(PieceMoveAnimation {
-                origin: piece_moved.origin,
-                target_cell: piece_moved.target_cell.clone(),
-                elapsed: 0.0,
-                duration: 0.3,
-            });
-    }
 }
 
 fn animate_piece(
@@ -274,6 +243,32 @@ fn animate_piece(
                 on_cell: move_animation.target_cell.clone(),
             });
         }
+    }
+}
+
+fn increment_moved_pieces(
+    mut next_state: ResMut<NextState<BoardInputState>>,
+    mut moving_pieces: ResMut<MovingPieces>,
+    query: Query<(), Added<PieceMoveAnimation>>,
+) {
+    let initial = moving_pieces.total;
+    moving_pieces.total = moving_pieces.total.saturating_add(query.count());
+
+    if initial == 0 && moving_pieces.total > initial {
+        next_state.set(BoardInputState::ProcessingMoves);
+    }
+}
+
+fn decrement_moved_pieces(
+    mut next_state: ResMut<NextState<BoardInputState>>,
+    mut moving_pieces: ResMut<MovingPieces>,
+    mut removed: RemovedComponents<PieceMoveAnimation>,
+) {
+    let initial = moving_pieces.total;
+    moving_pieces.total = moving_pieces.total.saturating_sub(removed.read().count());
+
+    if initial > 0 && moving_pieces.total == 0 {
+        next_state.set(BoardInputState::AwaitingInput);
     }
 }
 

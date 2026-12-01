@@ -12,10 +12,10 @@ use bevy::{
 use crate::{
     animation_functions::EaseOutSine,
     chess_core::{
-        BOARD_MARKS_Z, BoardAndPieces, BoardEntities, ChessGameEngine, DRAGGING_PIECE_Z,
-        HIGHLIGHT_ARROW_Z, OUTLINE_MARK_Z, PIECE_Z, PieceMoved, PieceRemoved, Square,
+        BOARD_MARKS_Z, BoardAndPieces, BoardEntities, BoardInputState, ChessGameEngine,
+        DRAGGING_PIECE_Z, HIGHLIGHT_ARROW_Z, OUTLINE_MARK_Z, PIECE_Z, ProcessMoves, Square,
         board::{AsIndex, BoardCell, BoardGeometry, CellPosition},
-        pieces::CandidateMove,
+        pieces::{CandidateMove, ChessVocabulary},
     },
 };
 
@@ -53,7 +53,7 @@ impl Plugin for PointerInteractionPlugin {
             )
             .add_systems(PostUpdate, (handle_mouse_interaction, move_dragging_piece))
             .add_observer(outline_square_on_hover)
-            .add_observer(on_piece_drag)
+            .add_observer(on_piece_drag.run_if(in_state(BoardInputState::AwaitingInput)))
             .add_observer(spawn_action_marks)
             .add_observer(despawn_action_marks)
             .add_observer(on_piece_release)
@@ -129,12 +129,6 @@ pub struct Input<'w, 's> {
     pub camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform)>,
 }
 
-#[derive(SystemParam)]
-pub struct PieceMessageBroker<'w> {
-    pub piece_moved_writer: MessageWriter<'w, PieceMoved>,
-    pub piece_removed_writer: MessageWriter<'w, PieceRemoved>,
-}
-
 #[derive(Event)]
 struct LmbPressed {
     position: Vec2,
@@ -148,7 +142,7 @@ struct LmbReleased {
 #[derive(Event)]
 struct ProcessPieceMove {
     origin_cell: BoardCell,
-    origin_piece_translation: Vec2,
+    origin_piece_translation: Option<Vec2>,
     candidate: CandidateMove,
 }
 
@@ -344,7 +338,7 @@ fn on_piece_drag(
                 commands.trigger(ProcessPieceMove {
                     origin_cell: origin_cell.clone(),
                     candidate: candidate.clone(),
-                    origin_piece_translation: board_and_pieces.geometry.cell_position(origin_cell),
+                    origin_piece_translation: None,
                 });
             }
 
@@ -431,7 +425,7 @@ fn on_piece_release(
 
             commands.trigger(ProcessPieceMove {
                 origin_cell: dragging_piece_data.cell.clone(),
-                origin_piece_translation: dragging_piece_data.transform.translation.xy(),
+                origin_piece_translation: Some(dragging_piece_data.transform.translation.xy()),
                 candidate: candidate.clone(),
             });
 
@@ -453,28 +447,19 @@ fn process_piece_move(
     event: On<ProcessPieceMove>,
 
     mut commands: Commands,
-    mut message_broker: PieceMessageBroker,
 
-    mut board_and_pieces: BoardAndPieces,
-
+    chess_vocabulary: ChessVocabulary,
     mut chess_game_engine: ResMut<ChessGameEngine>,
 ) {
     let move_info = chess_game_engine
-        .make_move(
-            &event.origin_cell,
-            &event.candidate,
-            &board_and_pieces.chess_vocabulary,
-        )
+        .make_move(&event.origin_cell, &event.candidate, &chess_vocabulary)
         .expect("The move is legal");
 
-    board_and_pieces.entities.process_moves(
+    commands.trigger(ProcessMoves {
+        origin_cell: event.origin_cell.clone(),
         move_info,
-        &board_and_pieces.geometry,
-        &event.origin_cell,
-        event.origin_piece_translation,
-        &mut message_broker,
-        &mut commands,
-    );
+        origin_piece_translation: event.origin_piece_translation,
+    });
 }
 
 fn move_dragging_piece(
