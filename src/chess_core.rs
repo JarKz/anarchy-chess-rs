@@ -316,6 +316,15 @@ pub struct ChessGameEngine {
     optimized_data: OptimizedData,
 }
 
+/// The context that is used for `make_move`.
+///
+/// It groups the most important properties to correctly
+/// proccess a move.
+pub struct MoveProcessingContext<'w, 'a> {
+    request_answers: HashMap<Box<str>, Box<str>>,
+    vocabulary: &'a ChessVocabulary<'w>,
+}
+
 #[derive(Debug, derive_more::Display)]
 #[display("{message}: {kind}")]
 pub struct MoveError {
@@ -359,7 +368,7 @@ impl ChessGameEngine {
         &mut self,
         origin_cell: &BoardCell,
         candidate_move: &CandidateMove,
-        chess_vocabulary: &ChessVocabulary,
+        context: MoveProcessingContext,
     ) -> Result<MoveInfo, MoveError> {
         let mut changes = vec![];
 
@@ -390,7 +399,8 @@ impl ChessGameEngine {
                         });
                     };
 
-                    let asset = chess_vocabulary
+                    let asset = context
+                        .vocabulary
                         .load_piece_asset(&target_piece.name)
                         .expect("The piece definition expected to be loaded.");
 
@@ -453,7 +463,7 @@ impl ChessGameEngine {
 
         let move_info = MoveInfo { changes };
         self.moves.push(move_info.clone());
-        self.optimize(chess_vocabulary);
+        self.optimize(context.vocabulary);
 
         Ok(move_info)
     }
@@ -637,44 +647,69 @@ impl ChessGameEngine {
         candidate_move: &CandidateMove,
         chess_vocabulary: &ChessVocabulary,
     ) -> bool {
-        if self
-            .make_move(origin_cell, candidate_move, chess_vocabulary)
-            .is_err()
-        {
-            return false;
-        }
+        let possible_combinations = cartesian_product(candidate_move.requests.iter().map(
+            |request| match &request.kind {
+                pieces::RequestKind::SelectPiece { variants } => variants.iter().fold(
+                    HashMap::with_capacity(variants.len()),
+                    |mut acc, element| {
+                        acc.insert(request.name.clone(), element.clone());
+                        acc
+                    },
+                ),
+            },
+        ));
 
-        let mut is_legal = true;
-        let inactive_color = self.active_color.opposite();
-
-        for (cell, square) in self.board.squares() {
-            let Square::Occupied(chess_piece) = square else {
-                continue;
-            };
-
-            if chess_piece.color != inactive_color {
-                continue;
-            }
-
-            let Some(asset) = chess_vocabulary.load_piece_asset(&chess_piece.name) else {
-                warn!("The asset of chess piece is absent!");
-                continue;
-            };
-
-            if asset.definition.is_vip
-                && self
-                    .optimized_data
-                    .attack_squares
-                    .is_attacking(&chess_piece.color, &cell)
+        for combination in possible_combinations {
+            if self
+                .make_move(
+                    origin_cell,
+                    candidate_move,
+                    MoveProcessingContext {
+                        request_answers: combination,
+                        vocabulary: chess_vocabulary,
+                    },
+                )
+                .is_err()
             {
-                is_legal = false;
-                break;
+                return false;
+            }
+
+            let mut is_legal = true;
+            let inactive_color = self.active_color.opposite();
+
+            for (cell, square) in self.board.squares() {
+                let Square::Occupied(chess_piece) = square else {
+                    continue;
+                };
+
+                if chess_piece.color != inactive_color {
+                    continue;
+                }
+
+                let Some(asset) = chess_vocabulary.load_piece_asset(&chess_piece.name) else {
+                    warn!("The asset of chess piece is absent!");
+                    continue;
+                };
+
+                if asset.definition.is_vip
+                    && self
+                        .optimized_data
+                        .attack_squares
+                        .is_attacking(&chess_piece.color, &cell)
+                {
+                    is_legal = false;
+                    break;
+                }
+            }
+
+            self.unmake_move(chess_vocabulary);
+
+            if !is_legal {
+                return false;
             }
         }
 
-        self.unmake_move(chess_vocabulary);
-
-        is_legal
+        true
     }
 
     pub fn generate_legal_moves(
@@ -1269,6 +1304,31 @@ pub enum ChessGameChange {
         state_key: Side<StateName>,
         state_value: StateValue,
     },
+}
+
+fn cartesian_product<I, K, V>(maps: I) -> Vec<HashMap<K, V>>
+where
+    I: IntoIterator<Item = HashMap<K, V>>,
+    K: Clone + Eq + std::hash::Hash,
+    V: Clone,
+{
+    let mut result = vec![HashMap::new()];
+
+    for map in maps.into_iter() {
+        let mut next = Vec::new();
+
+        for combination in &result {
+            for (key, value) in &map {
+                let mut new_combination = combination.clone();
+                new_combination.insert(key.clone(), value.clone());
+                next.push(new_combination);
+            }
+        }
+
+        result = next;
+    }
+
+    result
 }
 
 #[cfg(test)]

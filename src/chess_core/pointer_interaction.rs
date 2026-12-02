@@ -17,8 +17,8 @@ use crate::{
     animation_functions::EaseOutSine,
     chess_core::{
         BOARD_MARKS_Z, BoardAndPieces, BoardEntities, BoardInputState, ChessGameEngine,
-        DEFAULT_PIECE_SIZE, DRAGGING_PIECE_Z, HIGHLIGHT_ARROW_Z, OUTLINE_MARK_Z, PIECE_Z,
-        ProcessMoves, REQUEST_UI_Z, Square,
+        DEFAULT_PIECE_SIZE, DRAGGING_PIECE_Z, HIGHLIGHT_ARROW_Z, MoveProcessingContext,
+        OUTLINE_MARK_Z, PIECE_Z, ProcessMoves, REQUEST_UI_Z, Square,
         board::{AsIndex, BoardCell, BoardGeometry, CellPosition},
         pieces::{self, CandidateMove, ChessPiece, ChessPieceName, ChessVocabulary},
     },
@@ -153,6 +153,7 @@ struct ProcessPieceMove {
     origin_cell: BoardCell,
     origin_piece_translation: Option<Vec2>,
     candidate: CandidateMove,
+    request_answers: HashMap<Box<str>, Box<str>>,
 }
 
 #[derive(Event)]
@@ -381,29 +382,19 @@ fn on_piece_drag(
                 .iter()
                 .find(|candidate| candidate.target_square == selected_cell)
             {
-                if !candidate.requests.is_empty() {
-                    *pointer_interaction = PointerInteraction::PerformingRequest {
-                        candidate_move: candidate.clone(),
-                        request_index: 0,
-                        request_answers: HashMap::new(),
+                *pointer_interaction = PointerInteraction::PerformingRequest {
+                    candidate_move: candidate.clone(),
+                    request_index: 0,
+                    request_answers: HashMap::new(),
 
-                        selected_piece: *selected_piece,
+                    selected_piece: *selected_piece,
 
-                        origin_cell: origin_cell.clone(),
-                        origin_piece_translation: None,
-                    };
+                    origin_cell: origin_cell.clone(),
+                    origin_piece_translation: None,
+                };
 
-                    commands.trigger(DespawnActionMarks);
-                    commands.trigger(MakeRequest);
-                } else {
-                    commands.trigger(ProcessPieceMove {
-                        origin_cell: origin_cell.clone(),
-                        candidate: candidate.clone(),
-                        origin_piece_translation: None,
-                    });
-
-                    pointer_interaction.reset_to_idle(&mut commands);
-                }
+                commands.trigger(DespawnActionMarks);
+                commands.trigger(MakeRequest);
 
                 return;
             }
@@ -471,7 +462,7 @@ fn on_piece_release(
         return;
     };
 
-    let Ok(mut dragging_piece_data) = dragging_piece_query.get_mut(*selected_piece) else {
+    let Ok(dragging_piece_data) = dragging_piece_query.get_mut(*selected_piece) else {
         return;
     };
 
@@ -488,30 +479,20 @@ fn on_piece_release(
     {
         Some(candidate) => {
             commands.entity(*selected_piece).remove::<DraggingPiece>();
-            dragging_piece_data.transform.translation.z = PIECE_Z;
 
-            if !candidate.requests.is_empty() {
-                *pointer_interaction = PointerInteraction::PerformingRequest {
-                    candidate_move: candidate.clone(),
-                    request_index: 0,
-                    request_answers: HashMap::new(),
+            *pointer_interaction = PointerInteraction::PerformingRequest {
+                candidate_move: candidate.clone(),
+                request_index: 0,
+                request_answers: HashMap::new(),
 
-                    selected_piece: *selected_piece,
+                selected_piece: *selected_piece,
 
-                    origin_cell: dragging_piece_data.cell.clone(),
-                    origin_piece_translation: Some(dragging_piece_data.transform.translation.xy()),
-                };
+                origin_cell: dragging_piece_data.cell.clone(),
+                origin_piece_translation: Some(dragging_piece_data.transform.translation.xy()),
+            };
 
-                commands.trigger(MakeRequest);
-            } else {
-                commands.trigger(ProcessPieceMove {
-                    origin_cell: dragging_piece_data.cell.clone(),
-                    origin_piece_translation: Some(dragging_piece_data.transform.translation.xy()),
-                    candidate: candidate.clone(),
-                });
-
-                pointer_interaction.reset_to_idle(&mut commands);
-            }
+            commands.trigger(DespawnActionMarks);
+            commands.trigger(MakeRequest);
         }
         None => {
             commands.trigger(ReturnDraggingPiece);
@@ -536,7 +517,7 @@ fn show_request(
     _event: On<MakeRequest>,
 
     mut commands: Commands,
-    pointer_interaction: Res<PointerInteraction>,
+    mut pointer_interaction: ResMut<PointerInteraction>,
 
     board_geometry: Res<BoardGeometry>,
 
@@ -545,18 +526,34 @@ fn show_request(
 
     chess_game_engine: Res<ChessGameEngine>,
     chess_vocabulary: ChessVocabulary,
+
+    mut pieces_query: Query<&mut Transform, With<ChessPiece>>,
 ) {
     let PointerInteraction::PerformingRequest {
         candidate_move,
         request_index,
-        ..
+        request_answers,
+        origin_cell,
+        origin_piece_translation,
+        selected_piece,
     } = &*pointer_interaction
     else {
         return;
     };
 
     if *request_index >= candidate_move.requests.len() {
-        // TODO: perform a move
+        if let Ok(mut transform) = pieces_query.get_mut(*selected_piece) {
+            transform.translation.z = PIECE_Z;
+        }
+
+        commands.trigger(ProcessPieceMove {
+            origin_cell: origin_cell.clone(),
+            origin_piece_translation: *origin_piece_translation,
+            candidate: candidate_move.clone(),
+            request_answers: request_answers.clone(),
+        });
+
+        pointer_interaction.reset_to_idle(&mut commands);
         return;
     }
 
@@ -708,7 +705,14 @@ fn process_piece_move(
     mut chess_game_engine: ResMut<ChessGameEngine>,
 ) {
     let move_info = chess_game_engine
-        .make_move(&event.origin_cell, &event.candidate, &chess_vocabulary)
+        .make_move(
+            &event.origin_cell,
+            &event.candidate,
+            MoveProcessingContext {
+                request_answers: event.request_answers.clone(),
+                vocabulary: &chess_vocabulary,
+            },
+        )
         .expect("The move is legal");
 
     commands.trigger(ProcessMoves {
