@@ -10,6 +10,7 @@ ChessPieceDefinition(
         MovementRule(
             move_type: Attack,
             conditions: [],
+            requests: [],
             on_obstruction: ObstructionBehavior(
                 on_ally: [
                     Discard,

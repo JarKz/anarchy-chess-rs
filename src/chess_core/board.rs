@@ -59,8 +59,7 @@ fn reposition_labels(
     for (label, mut transform) in label_query {
         let label_position = board_geometry.label_position(label, &board_geometry.orientation);
 
-        transform.translation.x = label_position.0;
-        transform.translation.y = label_position.1;
+        transform.translation = label_position.extend(transform.translation.z);
     }
 }
 
@@ -377,8 +376,21 @@ impl BoardGeometry {
     /// Returns a board size without labels.
     ///
     /// To get a full board size (with labels), use [BoardVisualInformation::board_size].
-    fn cell_board_size(&self) -> f32 {
+    pub fn cell_board_size(&self) -> f32 {
         self.board_size() - Self::LABEL_PADDING
+    }
+
+    /// Returns a center of the cell board (excluding the labels).
+    pub fn cell_board_center(&self) -> Vec2 {
+        let board_size = self.board_size();
+        let cell_board_size = self.cell_board_size();
+
+        let local_center = vec2(-board_size / 2.0 + Self::LABEL_PADDING, board_size / 2.0);
+        let transform_matrix = Mat2::from_rows(vec2(1.0, 0.0), vec2(0.0, -1.0));
+
+        let position = vec2(cell_board_size / 2.0, cell_board_size / 2.0);
+
+        transform_matrix * position + local_center
     }
 
     /// Returns a size of the board square.
@@ -453,7 +465,7 @@ impl BoardGeometry {
     ///  ## Return
     ///
     ///  In result returns a pair (x, y).
-    fn label_position(&self, label: &Label, orientation: &BoardOrientation) -> (f32, f32) {
+    fn label_position(&self, label: &Label, orientation: &BoardOrientation) -> Vec2 {
         let mut index = label.as_index();
 
         if matches!(orientation, BoardOrientation::BlackSide) {
@@ -463,19 +475,21 @@ impl BoardGeometry {
         let board_size = self.board_size();
         let cell_size = self.cell_size();
 
-        match label {
-            Label::Row(_) => (
-                -board_size / 2.0 + Self::LABEL_PADDING / 2.0,
-                board_size / 2.0 - cell_size / 2.0 - cell_size * index as f32,
+        let center = vec2(-board_size / 2.0, board_size / 2.0);
+        let transform_matrix = Mat2::from_rows(vec2(1.0, 0.0), vec2(0.0, -1.0));
+
+        let position = match label {
+            Label::Row(_) => vec2(
+                Self::LABEL_PADDING / 2.0,
+                cell_size / 2.0 + cell_size * index as f32,
             ),
-            Label::Column(_) => (
-                -board_size / 2.0
-                    + Self::LABEL_PADDING
-                    + cell_size / 2.0
-                    + cell_size * index as f32,
-                -board_size / 2.0 + Self::LABEL_PADDING / 2.0,
+            Label::Column(_) => vec2(
+                Self::LABEL_PADDING + cell_size / 2.0 + cell_size * index as f32,
+                board_size - Self::LABEL_PADDING / 2.0,
             ),
-        }
+        };
+
+        transform_matrix * position + center
     }
 
     pub fn locate_cell(&self, world_position: Vec2) -> Option<BoardCell> {
@@ -507,15 +521,15 @@ impl CellPosition<(u32, u32)> for BoardGeometry {
         let board_size = self.board_size();
         let cell_size = self.cell_size();
 
-        let top_left_position = (
-            -board_size / 2.0 + Self::LABEL_PADDING + cell_size / 2.0,
+        let local_center = vec2(
+            -board_size / 2.0 + cell_size / 2.0 + Self::LABEL_PADDING,
             board_size / 2.0 - cell_size / 2.0,
         );
+        let transform_matrix = Mat2::from_rows(vec2(1.0, 0.0), vec2(0.0, -1.0));
 
-        vec2(
-            top_left_position.0 + cell_size * col as f32,
-            top_left_position.1 - cell_size * row as f32,
-        )
+        let local_position = vec2(cell_size * col as f32, cell_size * row as f32);
+
+        transform_matrix * local_position + local_center
     }
 }
 
@@ -599,7 +613,7 @@ fn create_labels(
                 ..Default::default()
             },
             Anchor::CENTER,
-            Transform::from_xyz(label_position.0, label_position.1, BOARD_Z),
+            Transform::from_translation(label_position.extend(BOARD_Z)),
         ));
 
         labels.insert(label, label_entity.id());

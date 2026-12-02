@@ -1,6 +1,6 @@
 use bevy::{
     asset::RenderAssetUsages,
-    color::palettes::css::{GREEN, RED},
+    color::palettes::css::{GREEN, RED, WHITE},
     ecs::{query::QueryData, system::SystemParam},
     mesh::{Indices, PrimitiveTopology},
     platform::collections::HashMap,
@@ -8,14 +8,19 @@ use bevy::{
     render::render_resource::AsBindGroup,
     sprite_render::{Material2d, Material2dPlugin},
 };
+use bevy_resvg::{
+    effects::components::{SvgSize, Unit},
+    raster::component::Svg,
+};
 
 use crate::{
     animation_functions::EaseOutSine,
     chess_core::{
         BOARD_MARKS_Z, BoardAndPieces, BoardEntities, BoardInputState, ChessGameEngine,
-        DRAGGING_PIECE_Z, HIGHLIGHT_ARROW_Z, OUTLINE_MARK_Z, PIECE_Z, ProcessMoves, Square,
+        DEFAULT_PIECE_SIZE, DRAGGING_PIECE_Z, HIGHLIGHT_ARROW_Z, OUTLINE_MARK_Z, PIECE_Z,
+        ProcessMoves, REQUEST_UI_Z, Square,
         board::{AsIndex, BoardCell, BoardGeometry, CellPosition},
-        pieces::{CandidateMove, ChessVocabulary},
+        pieces::{self, CandidateMove, ChessPiece, ChessPieceName, ChessVocabulary},
     },
 };
 
@@ -49,6 +54,7 @@ impl Plugin for PointerInteractionPlugin {
                         .run_if(resource_changed::<BoardGeometry>),
                     action_mark_appearance,
                     animate_ripples,
+                    initial_resize_select_pieces,
                 ),
             )
             .add_systems(PostUpdate, (handle_mouse_interaction, move_dragging_piece))
@@ -59,10 +65,13 @@ impl Plugin for PointerInteractionPlugin {
             .add_observer(on_piece_release)
             .add_observer(process_piece_move)
             .add_observer(return_dragging_piece)
+            .add_observer(return_piece)
             .add_observer(trigger_ripple_effect)
             .add_observer(register_highlight_start_cell)
             .add_observer(make_highlight)
-            .add_observer(remove_user_hihglights);
+            .add_observer(remove_user_hihglights)
+            .add_observer(show_request)
+            .add_observer(on_select_piece_in_request_window);
     }
 }
 
@@ -147,6 +156,11 @@ struct ProcessPieceMove {
 }
 
 #[derive(Event)]
+struct ReturnPiece {
+    entity: Entity,
+}
+
+#[derive(Event)]
 struct ReturnDraggingPiece;
 
 #[derive(Event)]
@@ -180,6 +194,15 @@ struct RmbReleased {
 #[derive(Event)]
 struct RemoveUserHihglights;
 
+#[derive(Event)]
+struct MakeRequest;
+
+// TODO: for future hover animation on select piece options
+#[derive(Event)]
+struct PointerHover {
+    position: Vec2,
+}
+
 #[derive(Resource, Default)]
 pub enum PointerInteraction {
     #[default]
@@ -191,6 +214,16 @@ pub enum PointerInteraction {
         origin_cell: BoardCell,
         candidates: Vec<CandidateMove>,
     },
+    PerformingRequest {
+        candidate_move: CandidateMove,
+
+        request_index: usize,
+        request_answers: HashMap<Box<str>, Box<str>>,
+
+        selected_piece: Entity,
+        origin_cell: BoardCell,
+        origin_piece_translation: Option<Vec2>,
+    },
 }
 
 impl PointerInteraction {
@@ -199,6 +232,9 @@ impl PointerInteraction {
             PointerInteraction::Idle => (),
             PointerInteraction::WaitingMove { .. } => {
                 commands.trigger(DespawnActionMarks);
+                *self = PointerInteraction::Idle;
+            }
+            PointerInteraction::PerformingRequest { .. } => {
                 *self = PointerInteraction::Idle;
             }
         }
@@ -210,6 +246,7 @@ impl PointerInteraction {
             PointerInteraction::WaitingMove { has_released, .. } => {
                 *has_released = true;
             }
+            PointerInteraction::PerformingRequest { .. } => (),
         }
     }
 }
@@ -243,6 +280,7 @@ fn handle_mouse_interaction(
     commands.trigger(HoverCell {
         cell: board_geometry.locate_cell(position),
     });
+    commands.trigger(PointerHover { position });
 
     if input.buttons.just_pressed(MouseButton::Left) {
         commands.trigger(LmbPressed { position });
@@ -322,10 +360,18 @@ fn on_piece_drag(
         return;
     };
 
+    if matches!(
+        &*pointer_interaction,
+        PointerInteraction::PerformingRequest { .. }
+    ) {
+        return;
+    }
+
     commands.trigger(RemoveUserHihglights);
 
     match &*pointer_interaction {
         PointerInteraction::WaitingMove {
+            selected_piece,
             origin_cell,
             candidates,
             ..
@@ -335,11 +381,31 @@ fn on_piece_drag(
                 .iter()
                 .find(|candidate| candidate.target_square == selected_cell)
             {
-                commands.trigger(ProcessPieceMove {
-                    origin_cell: origin_cell.clone(),
-                    candidate: candidate.clone(),
-                    origin_piece_translation: None,
-                });
+                if !candidate.requests.is_empty() {
+                    *pointer_interaction = PointerInteraction::PerformingRequest {
+                        candidate_move: candidate.clone(),
+                        request_index: 0,
+                        request_answers: HashMap::new(),
+
+                        selected_piece: *selected_piece,
+
+                        origin_cell: origin_cell.clone(),
+                        origin_piece_translation: None,
+                    };
+
+                    commands.trigger(DespawnActionMarks);
+                    commands.trigger(MakeRequest);
+                } else {
+                    commands.trigger(ProcessPieceMove {
+                        origin_cell: origin_cell.clone(),
+                        candidate: candidate.clone(),
+                        origin_piece_translation: None,
+                    });
+
+                    pointer_interaction.reset_to_idle(&mut commands);
+                }
+
+                return;
             }
 
             pointer_interaction.reset_to_idle(&mut commands);
@@ -382,6 +448,7 @@ fn on_piece_drag(
         PointerInteraction::WaitingMove { has_released, .. } => {
             *has_released = true;
         }
+        PointerInteraction::PerformingRequest { .. } => (),
     }
 }
 
@@ -423,13 +490,28 @@ fn on_piece_release(
             commands.entity(*selected_piece).remove::<DraggingPiece>();
             dragging_piece_data.transform.translation.z = PIECE_Z;
 
-            commands.trigger(ProcessPieceMove {
-                origin_cell: dragging_piece_data.cell.clone(),
-                origin_piece_translation: Some(dragging_piece_data.transform.translation.xy()),
-                candidate: candidate.clone(),
-            });
+            if !candidate.requests.is_empty() {
+                *pointer_interaction = PointerInteraction::PerformingRequest {
+                    candidate_move: candidate.clone(),
+                    request_index: 0,
+                    request_answers: HashMap::new(),
 
-            pointer_interaction.reset_to_idle(&mut commands);
+                    selected_piece: *selected_piece,
+
+                    origin_cell: dragging_piece_data.cell.clone(),
+                    origin_piece_translation: Some(dragging_piece_data.transform.translation.xy()),
+                };
+
+                commands.trigger(MakeRequest);
+            } else {
+                commands.trigger(ProcessPieceMove {
+                    origin_cell: dragging_piece_data.cell.clone(),
+                    origin_piece_translation: Some(dragging_piece_data.transform.translation.xy()),
+                    candidate: candidate.clone(),
+                });
+
+                pointer_interaction.reset_to_idle(&mut commands);
+            }
         }
         None => {
             commands.trigger(ReturnDraggingPiece);
@@ -440,6 +522,180 @@ fn on_piece_release(
                 pointer_interaction.release_piece();
             }
         }
+    }
+}
+
+#[derive(Component)]
+struct RequestPopUpWindow;
+
+#[derive(Component)]
+struct SelectPieceOption;
+
+#[allow(clippy::too_many_arguments)]
+fn show_request(
+    _event: On<MakeRequest>,
+
+    mut commands: Commands,
+    pointer_interaction: Res<PointerInteraction>,
+
+    board_geometry: Res<BoardGeometry>,
+
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+
+    chess_game_engine: Res<ChessGameEngine>,
+    chess_vocabulary: ChessVocabulary,
+) {
+    let PointerInteraction::PerformingRequest {
+        candidate_move,
+        request_index,
+        ..
+    } = &*pointer_interaction
+    else {
+        return;
+    };
+
+    if *request_index >= candidate_move.requests.len() {
+        // TODO: perform a move
+        return;
+    }
+
+    match &candidate_move.requests[*request_index].kind {
+        pieces::RequestKind::SelectPiece { variants } => {
+            let images = variants
+                .iter()
+                .map(|piece_name| {
+                    chess_vocabulary
+                        .load_piece_asset(&ChessPieceName(piece_name.to_string()))
+                        .expect("All chess pieces have to be loaded and existed in vocabulary")
+                })
+                .map(|asset| {
+                    (
+                        asset.definition.short_name.clone(),
+                        match &chess_game_engine.active_color {
+                            pieces::ChessPieceColor::White => asset.images.white.clone(),
+                            pieces::ChessPieceColor::Black => asset.images.black.clone(),
+                        },
+                    )
+                });
+
+            let total_images = images.len() as f32;
+
+            commands
+                .spawn((
+                    RequestPopUpWindow,
+                    Mesh2d(meshes.add(Rectangle::new(total_images, 1.0))),
+                    MeshMaterial2d(materials.add(Color::from(WHITE))),
+                    Transform::from_translation(
+                        board_geometry.cell_board_center().extend(REQUEST_UI_Z),
+                    )
+                    .with_scale(Vec3::splat(board_geometry.cell_size())),
+                ))
+                .with_children(|parent| {
+                    for (index, (name, image)) in images.enumerate() {
+                        parent.spawn((
+                            SelectPieceOption,
+                            ChessPiece {
+                                name: ChessPieceName(name),
+                                color: chess_game_engine.active_color.clone(),
+                            },
+                            Svg(image),
+                            SvgSize::both(Unit::pixels(DEFAULT_PIECE_SIZE)),
+                            Transform::from_translation(vec3(
+                                -total_images / 2.0 + 0.5 + 1.0 * index as f32,
+                                0.0,
+                                REQUEST_UI_Z,
+                            )),
+                        ));
+                    }
+                });
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn on_select_piece_in_request_window(
+    event: On<LmbPressed>,
+
+    mut commands: Commands,
+    mut pointer_interaction: ResMut<PointerInteraction>,
+
+    request_window: Single<
+        (Entity, &Mesh2d, &MeshMaterial2d<ColorMaterial>),
+        With<RequestPopUpWindow>,
+    >,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+
+    board_geometry: Res<BoardGeometry>,
+    select_pieces: Query<(&ChessPiece, &GlobalTransform), With<SelectPieceOption>>,
+) {
+    let PointerInteraction::PerformingRequest {
+        selected_piece,
+        candidate_move,
+        request_index,
+        request_answers,
+        ..
+    } = &mut *pointer_interaction
+    else {
+        return;
+    };
+
+    let cell_size = board_geometry.cell_size();
+
+    let (window_entity, mesh, material) = request_window.into_inner();
+
+    let mut despawn_window = || {
+        commands.entity(window_entity).despawn();
+
+        meshes.remove(mesh);
+        materials.remove(material);
+    };
+
+    for (piece, global_transform) in select_pieces {
+        let position = global_transform.translation().xy();
+
+        let bottom_left_corner = position - Vec2::splat(cell_size / 2.0);
+        let top_right_corner = position + Vec2::splat(cell_size / 2.0);
+
+        if (bottom_left_corner.x..top_right_corner.x).contains(&event.position.x)
+            && (bottom_left_corner.y..top_right_corner.y).contains(&event.position.y)
+        {
+            despawn_window();
+
+            request_answers.insert(
+                candidate_move.requests[*request_index].name.clone(),
+                piece.name.0.clone().into_boxed_str(),
+            );
+
+            *request_index += 1;
+
+            commands.trigger(MakeRequest);
+            return;
+        }
+    }
+
+    let cell_board_center = board_geometry.cell_board_center();
+    let cell_board_size = board_geometry.cell_board_size();
+    let bottom_left_corner = cell_board_center - Vec2::splat(cell_board_size / 2.0);
+    let top_right_corner = cell_board_center + Vec2::splat(cell_board_size / 2.0);
+
+    if (bottom_left_corner.x..top_right_corner.x).contains(&event.position.x)
+        && (bottom_left_corner.y..top_right_corner.y).contains(&event.position.y)
+    {
+        despawn_window();
+        commands.trigger(ReturnPiece {
+            entity: *selected_piece,
+        });
+        pointer_interaction.reset_to_idle(&mut commands);
+    }
+}
+
+fn initial_resize_select_pieces(
+    piece_sprites: Query<&mut Sprite, (Added<Sprite>, With<SelectPieceOption>)>,
+) {
+    for mut sprite in piece_sprites {
+        sprite.custom_size = Some(Vec2::splat(1.0));
     }
 }
 
@@ -514,6 +770,27 @@ fn return_dragging_piece(
     commands.trigger(TriggerRippleEffect {
         on_cell: dragging_piece.cell.clone(),
     });
+}
+
+/// Returns the piece to its intial position.
+///
+/// In fact, it has a small intersection with [`PointerInteraction`], but they solves different
+/// problems. Therefore the [`PointerInteraction`] cannot manage entity's information.
+fn return_piece(
+    event: On<ReturnPiece>,
+
+    mut commands: Commands,
+
+    board_geometry: Res<BoardGeometry>,
+    mut pieces: Query<(&BoardCell, &mut Transform), With<ChessPiece>>,
+) {
+    if let Ok((cell, mut transform)) = pieces.get_mut(event.entity) {
+        transform.translation = board_geometry.cell_position(cell).extend(PIECE_Z);
+
+        commands.trigger(TriggerRippleEffect {
+            on_cell: cell.clone(),
+        });
+    }
 }
 
 #[derive(Component)]

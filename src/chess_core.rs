@@ -32,12 +32,15 @@ pub mod board;
 pub mod pieces;
 pub mod pointer_interaction;
 
+const DEFAULT_PIECE_SIZE: u32 = 256;
+
 const BOARD_Z: f32 = 0.0;
 const BOARD_MARKS_Z: f32 = 0.1;
 const OUTLINE_MARK_Z: f32 = 0.2;
 const PIECE_Z: f32 = 0.3;
 const DRAGGING_PIECE_Z: f32 = 0.4;
 const HIGHLIGHT_ARROW_Z: f32 = 0.5;
+const REQUEST_UI_Z: f32 = 0.8;
 
 pub struct ChessCorePlugin {}
 
@@ -142,10 +145,8 @@ fn setup_board(
     mut board_and_pieces: BoardAndPieces,
     mut chess_game_engine: ResMut<ChessGameEngine>,
 ) {
-    const DEFAULT_PIECE_SIZE: u32 = 256;
-
     let input = "header: orientation=w\n\
-                       rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+                       rnbqkbn1/7P/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     let initial_game_information = fen::parse(input).unwrap();
 
     board_and_pieces.geometry.orientation = initial_game_information.headers.orientation.clone();

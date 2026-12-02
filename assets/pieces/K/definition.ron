@@ -10,6 +10,7 @@ ChessPieceDefinition(
         MovementRule(
             move_type: Attack,
             conditions: [],
+            requests: [],
             on_obstruction: ObstructionBehavior(
                 on_ally: [
                     Discard,
@@ -120,6 +121,7 @@ ChessPieceDefinition(
                 IsEmpty(Square(OffsetFromOrigin((1, 0)))),
                 IsEmpty(Square(Target))
             ],
+            requests: [],
             on_obstruction: ObstructionBehavior(
                 on_ally: [
                     Discard,
@@ -162,6 +164,7 @@ ChessPieceDefinition(
                 IsEmpty(Square(Target)),
                 IsEmpty(Square(OffsetFromOrigin((-3, 0)))),
             ],
+            requests: [],
             on_obstruction: ObstructionBehavior(
                 on_ally: [
                     Discard,
@@ -203,6 +206,7 @@ ChessPieceDefinition(
                 IsEmpty(Square(OffsetFromOrigin((1, 0)))),
                 IsEmpty(Square(Target))
             ],
+            requests: [],
             on_obstruction: ObstructionBehavior(
                 on_ally: [
                     Discard,
@@ -245,6 +249,7 @@ ChessPieceDefinition(
                 IsEmpty(Square(Target)),
                 IsEmpty(Square(OffsetFromOrigin((-3, 0)))),
             ],
+            requests: [],
             on_obstruction: ObstructionBehavior(
                 on_ally: [
                     Discard,

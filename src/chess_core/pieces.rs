@@ -215,6 +215,10 @@ pub struct MovementRule {
     /// might be performed.
     pub conditions: Vec<Condition>,
 
+    /// The list of required requests that is needed to be performed
+    /// before any move and actions.
+    pub requests: Vec<Request>,
+
     /// The list of move square generators.
     pub generators: Vec<MoveGenerator>,
 
@@ -321,6 +325,7 @@ impl MovementRule {
 
             let mut candidate_square = CandidateMove {
                 target_square: square,
+                requests: self.requests.clone(),
                 actions: self.actions.clone(),
                 capture: None,
             };
@@ -364,6 +369,7 @@ impl MovementRule {
 #[derive(Clone)]
 pub struct CandidateMove {
     pub target_square: BoardCell,
+    pub requests: Vec<Request>,
     pub actions: Vec<Action>,
     pub capture: Option<CaptureBehavior>,
 }
@@ -540,6 +546,38 @@ pub struct ConditionCheckContext<'a> {
     pub target_cell: &'a BoardCell,
     pub piece: &'a ChessPiece,
     pub generation_type: Option<&'a MoveGenerationType>,
+}
+
+/// The request is the process of asking a user/player to make a decision
+/// among possible options that a movement rules can provide.
+///
+/// It has to be proceed before any move and performing the actoins, because
+/// these actions can be related to the request. If one of actions in the list
+/// has relation to the request, but it's absent from the movement rule, then
+/// it's a declaration mistake.
+///
+/// The request has to be implemented with a finite (importantly small) amount
+/// of possible outcomes. Otherwise the chess game engine, and furthermore the
+/// AI evaluation will not quickly perform possible operations.
+#[derive(Debug, Deserialize, Clone)]
+pub struct Request {
+    /// The name of the request.
+    ///
+    /// Uses as reference for an action.
+    pub name: Box<str>,
+
+    /// The kind of the request.
+    pub kind: RequestKind,
+}
+
+/// This type contains possible requests capabilities for the chess piece
+/// description.
+#[derive(Debug, Deserialize, Clone)]
+pub enum RequestKind {
+    /// Requests a user/player to select a piece from the list.
+    SelectPiece {
+        variants: Vec<Box<str>>,
+    }
 }
 
 #[derive(Clone)]
