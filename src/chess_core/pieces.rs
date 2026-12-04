@@ -867,22 +867,57 @@ pub enum ObstructionAction {
     Continue,
 }
 
+/// The DAG (Directed Acyclic Graph) of actions that
+/// should be performed in the [`ChessGameEngine`].
 #[derive(Debug, Clone)]
 pub struct Actions {
+    /// The list of actions from descrition file.
+    ///
+    /// Don't iterate over these values, instead use
+    /// topological traverse to preserve the order
+    /// of actions.
     list: Vec<Action>,
+
+    /// The dependency graph that actually helps to
+    /// make the order among actions.
+    ///
+    /// Note that the dependency graph doesn't enforces
+    /// execution of action, it just presrves the order.
     dependency_graph: DependencyGraph<NodeId>,
 }
 
+/// The type defines the action that can be performed in the
+/// chess game engine ([`ChessGameEngine`]).
+///
+/// Usually, the action is effective. In other words, if it
+/// cannot be performed, then it can be skipped in favor on
+/// other actions.
+///
+/// For instance, the action removes a state that doesn't exist
+/// in the [`ChessGameEngine`], then it doesn't performed and
+/// skipped.
+///
+/// The order of actions is unknown until explicitly set `before`
+/// or `after`.
 #[derive(Debug, Deserialize, Clone)]
 pub struct Action {
+    /// The identifier of action that should be referred to.
     #[serde(default)]
     pub id: Option<NodeId>,
 
     pub kind: ActionKind,
 
+    /// The action should be performed before named ones in the
+    /// list.
+    ///
+    /// To use this field, the [`Action::id`] should be set!
     #[serde(default)]
     before: HashSet<NodeId>,
 
+    /// The action should be performed after named ones in the
+    /// list.
+    ///
+    /// To use this field, the [`Action::id`] should be set!
     #[serde(default)]
     after: HashSet<NodeId>,
 }
@@ -903,14 +938,7 @@ impl DependencyRelations<NodeId> for Action {
     }
 }
 
-/// The list of actions that have to be performed.
-///
-/// These actions must be effective for [crate::chess_core::ChessGameEngine].
-/// In other words, if some action actually have a effect for the chess game
-/// engine, then it should be registered in the move history. Otherwise it
-/// must be skipped. For instance, the king piece on each move can omit action
-/// that removes "kingside_castling" state, but the chess game engine registers
-/// only when the mentioned state exists, otherwise it'll be skipped.
+/// An action that can be performed in the chess engine.
 #[derive(Debug, Deserialize, Clone)]
 pub enum ActionKind {
     /// Move the piece itself to a selected destination square.
@@ -924,8 +952,10 @@ pub enum ActionKind {
         to: BoardCell,
     },
 
+    /// Removes a piece from a specific position.
     RemovePiece(Position),
 
+    /// Adds a piece to a specific position.
     AddPiece {
         to: Position,
         piece: Value,
@@ -948,6 +978,12 @@ pub enum ActionKind {
     },
 }
 
+/// The type groups effective information about position
+/// on the board.
+///
+/// It's helpful for piece positions (relative and absolute).
+/// Also it allows to get a position from a state, if it has
+/// correctly endcoded.
 #[derive(Debug, Deserialize, Clone)]
 pub enum Position {
     Square(Square),
@@ -996,11 +1032,15 @@ impl DirectedAcyclicGraph<NodeId, Action> for Actions {
 /// The 2D vector.
 ///
 /// To visualize it, better see the diagram below:
-/// |       (0, -1)
-/// |          ^
-/// |(-1, 0) < O > (1, 0)
-/// |          v
-/// |       (0, 1)
+/// ```
+///        (0, -1)
+///           ^
+///           |
+/// (-1, 0) <-O-> (1, 0)
+///           |
+///           v
+///        (0, 1)
+/// ```
 ///
 /// The board squares count from the top-left corner, and
 /// the vector represents in (X, Y) offset form a current square.

@@ -1466,6 +1466,12 @@ pub struct MoveInfo {
     pub changes: Changes,
 }
 
+/// The DAG (Directed Acyclic Graph) of changes in
+/// the [`ChessGameEngine`].
+///
+/// Unlike [`pieces::Actions`], this graph stores
+/// riches information about changes, and it's more
+/// helful for the chess game engine to revert.
 #[derive(Default, Clone)]
 pub struct Changes {
     list: Vec<Change>,
@@ -1486,6 +1492,14 @@ impl DirectedAcyclicGraph<NodeId, Change> for Changes {
     }
 }
 
+/// The change node.
+///
+/// Unlike [`pieces::Action`], it doesn't stores information
+/// about relation, since it's hard to determine.
+///
+/// Instead the dependency graph is cloned with skipped nodes
+/// and uses immutabely. Since the graph doesn't modifies over
+/// time, it's the best way to store important information.
 #[derive(Clone)]
 pub struct Change {
     id: Option<NodeId>,
@@ -1498,6 +1512,12 @@ impl Get<NodeId> for Change {
     }
 }
 
+/// The effective change that has performed in the
+/// [`ChessGameEngine`].
+///
+/// Despite having [`pieces::ActionKind`], this struct
+/// is better for rich information and it's important
+/// to revert any changes.
 #[derive(Clone)]
 pub enum ChangeKind {
     PieceMoved {

@@ -377,7 +377,6 @@ fn on_piece_drag(
             candidates,
             ..
         } if *origin_cell != selected_cell => {
-            // TODO: better to use filter and figure out whether this is a single move or multiple moves
             if let Some(candidate) = candidates
                 .iter()
                 .find(|candidate| candidate.target_square == selected_cell)
@@ -472,7 +471,6 @@ fn on_piece_release(
         return;
     };
 
-    // TODO: better to use filter and figure out whether this is a single move or multiple moves
     match candidates
         .iter()
         .find(|candidate| candidate.target_square == selected_cell)
