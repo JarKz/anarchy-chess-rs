@@ -947,19 +947,13 @@ pub enum ActionKind {
     /// Move a piece form one square to another.
     ///
     /// It also affects any other pieces.
-    Move {
-        from: BoardCell,
-        to: BoardCell,
-    },
+    Move { from: BoardCell, to: BoardCell },
 
     /// Removes a piece from a specific position.
     RemovePiece(Position),
 
     /// Adds a piece to a specific position.
-    AddPiece {
-        to: Position,
-        piece: Value,
-    },
+    AddPiece { to: Position, piece: Value },
 
     /// Remove the state.
     RemoveState(Side<StateName>),

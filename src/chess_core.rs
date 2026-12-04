@@ -8,6 +8,7 @@ use bevy::{
 use bevy_resvg::{
     effects::components::{SvgSize, Unit},
     raster::component::Svg,
+    vector::asset::SvgAsset,
 };
 use derive_more::Display;
 use priority_queue::PriorityQueue;
@@ -33,8 +34,6 @@ pub mod board;
 pub mod pieces;
 pub mod pointer_interaction;
 
-const DEFAULT_PIECE_SIZE: u32 = 256;
-
 const BOARD_Z: f32 = 0.0;
 const BOARD_MARKS_Z: f32 = 0.1;
 const OUTLINE_MARK_Z: f32 = 0.2;
@@ -55,7 +54,7 @@ impl Plugin for ChessCorePlugin {
             .add_plugins(ChessPiecesPlugin)
             .add_plugins(PointerInteractionPlugin)
             .add_systems(OnEnter(PiecesResourceState::Ready), setup_board)
-            .add_systems(Update, initial_resize_pieces)
+            .add_systems(Update, initial_chess_piece_resize)
             .add_systems(
                 Update,
                 resize_pieces_on_board_resize.run_if(resource_changed::<BoardGeometry>),
@@ -99,14 +98,44 @@ impl BoardEntities {
             at.clone(),
             commands
                 .spawn((
-                    piece.clone(),
                     at.clone(),
-                    Svg(chess_piece_asset.images.resolve_color(&piece.color).clone()),
-                    SvgSize::both(Unit::pixels(DEFAULT_PIECE_SIZE)),
-                    Transform::from_translation(translation.extend(PIECE_Z)),
+                    ChessPieceBundle::new(
+                        piece.clone(),
+                        chess_piece_asset.images.resolve_color(&piece.color),
+                    ),
+                    Transform::from_translation(translation.extend(PIECE_Z))
+                        .with_scale(Vec3::splat(board_geometry.cell_size())),
                 ))
                 .id(),
         );
+    }
+}
+
+#[derive(Bundle)]
+struct ChessPieceBundle {
+    chess_piece: ChessPiece,
+    svg_handle: Svg,
+    svg_size: SvgSize,
+}
+
+impl ChessPieceBundle {
+    pub fn new(piece: ChessPiece, handle: Handle<SvgAsset>) -> Self {
+        const DEFAULT_PIECE_SIZE: u32 = 256;
+
+        Self {
+            chess_piece: piece,
+            svg_handle: Svg(handle),
+            svg_size: SvgSize::both(Unit::pixels(DEFAULT_PIECE_SIZE)),
+        }
+    }
+}
+
+/// Since pieces displayed by SVG (using [bevy_resvg]), it's impossible to set a correct custom size
+/// of sprite. Therefore need to apply when a sprite added to a piece as component, allowing us to
+/// fix the custom size of the sprite.
+fn initial_chess_piece_resize(sprites: Query<&mut Sprite, (With<ChessPiece>, Added<Sprite>)>) {
+    for mut sprite in sprites {
+        sprite.custom_size = Some(Vec2::splat(1.0));
     }
 }
 
@@ -209,6 +238,10 @@ fn process_changes(
                     &chess_vocabulary,
                     &mut commands,
                 );
+
+                if let Some(id) = change.id {
+                    change_processor.executor.mark_executed(&id);
+                }
             }
             ChangeKind::AddedState { .. }
             | ChangeKind::RemovedState { .. }
@@ -246,38 +279,19 @@ fn setup_board(
     chess_game_engine.optimize(&board_and_pieces.chess_vocabulary);
 }
 
-/// Since pieces displayed by SVG (using [bevy_resvg]), it's impossible to set a correct custom size
-/// of sprite. Therefore need to apply when a sprite added to a piece as component, allowing us to
-/// fix the custom size of the sprite.
-#[allow(clippy::type_complexity)]
-fn initial_resize_pieces(
-    board_geometry: Res<BoardGeometry>,
-    pieces: Query<(&BoardCell, &mut Sprite, &mut Transform), (With<ChessPiece>, Added<Sprite>)>,
-) {
-    resize_pieces(board_geometry, pieces.into_iter());
-}
-
 /// The chess board can change its dimensions during window resize. Squares and labels of the board
 /// are changed independently, and chess pieces are changing separately.
 fn resize_pieces_on_board_resize(
     board_geometry: Res<BoardGeometry>,
-    pieces: Query<(&BoardCell, &mut Sprite, &mut Transform), With<ChessPiece>>,
-) {
-    resize_pieces(board_geometry, pieces.into_iter());
-}
-
-/// An convenient menthod that can be applied for both intial resize and rezise after board's resize.
-fn resize_pieces<'a>(
-    board_geometry: Res<BoardGeometry>,
-    pieces: impl Iterator<Item = (&'a BoardCell, Mut<'a, Sprite>, Mut<'a, Transform>)>,
+    pieces: Query<(&BoardCell, &mut Transform), With<ChessPiece>>,
 ) {
     let piece_size = board_geometry.cell_size();
 
-    for (cell, mut sprite, mut transform) in pieces {
+    for (cell, mut transform) in pieces {
         transform.translation = board_geometry
             .cell_position(cell)
             .extend(transform.translation.z);
-        sprite.custom_size = Some(Vec2::splat(piece_size));
+        transform.scale = Vec3::splat(piece_size);
     }
 }
 
@@ -308,7 +322,7 @@ fn animate_piece(
         let translation =
             move_animation.origin + (target - move_animation.origin) * progress.ease_in_cubic();
 
-        transform.translation = translation.extend(transform.translation.z);
+        transform.translation = translation.extend(PIECE_Z);
 
         if move_animation.elapsed == move_animation.duration {
             commands.entity(piece_entity).remove::<PieceMoveAnimation>();
@@ -420,9 +434,6 @@ pub enum MoveErrorKind {
     #[display("The {cell} square is occupied while someone tried to add a piece")]
     AddPieceOnOccupiedSquare { cell: BoardCell },
 
-    #[display("The piece is the moving on at {origin_cell}")]
-    TryCaptureOriginPiece { origin_cell: BoardCell },
-
     #[display(
         "The target cell is out of bounds of the board. Origin cell is at {origin_cell} and the vector is {vector}"
     )]
@@ -465,7 +476,12 @@ impl ChessGameEngine {
             });
         };
 
-        self.perform_actions(&piece, &candidate_move.actions, &context, &mut changes)?;
+        if let Err(err) =
+            self.perform_actions(&piece, &candidate_move.actions, &context, &mut changes)
+        {
+            self.rollback(changes);
+            return Err(err);
+        }
 
         while let Some((name, value)) = self.states.peek() {
             match value.lifetime {
@@ -510,11 +526,8 @@ impl ChessGameEngine {
         Ok(move_info)
     }
 
-    // TODO: restore the move information for visual board representation
-    pub fn unmake_move(&mut self, chess_vocabulary: &ChessVocabulary) {
-        let Some(move_info) = self.moves.pop() else {
-            return;
-        };
+    pub fn unmake_move(&mut self, chess_vocabulary: &ChessVocabulary) -> Option<MoveInfo> {
+        let move_info = self.moves.pop()?;
 
         // TODO: reduce the halfmove clock
 
@@ -530,6 +543,7 @@ impl ChessGameEngine {
                 }
             }
         }
+
         if self.halfmove_number.get() > 1 {
             self.halfmove_number = NonZeroU32::new(self.halfmove_number.get() - 1)
                 .expect("The number is greater than 1");
@@ -537,41 +551,24 @@ impl ChessGameEngine {
 
         for change in move_info
             .changes
-            .into_topological_traverse()
+            .topological_traverse()
             .expect("The dependency graph expected to be correct")
         {
-            match change.kind {
-                ChangeKind::PieceMoved { from, to } => {
-                    self.board[&from] = self.board[&to].take();
-                }
-                ChangeKind::PieceRemoved { piece, from } => {
-                    self.board[&from] = Square::Occupied(piece);
-                }
-                ChangeKind::PieceAdded { to, .. } => {
-                    self.board[&to].take();
-                }
-                ChangeKind::AddedState { state_key, .. } => {
-                    self.states.remove(state_key);
-                }
-                ChangeKind::RemovedState {
-                    state_key,
-                    state_value,
-                } => {
-                    self.states.insert(state_key, state_value);
-                }
-                ChangeKind::ReplacedState {
-                    state_key,
-                    old_state_value,
-                    ..
-                } => {
-                    self.states.insert(state_key, old_state_value);
-                }
-            }
+            self.revert_change(change);
         }
 
         self.optimize(chess_vocabulary);
+
+        Some(move_info)
     }
 
+    /// Performs actions on the board from chess piece definitions.
+    ///
+    /// At some moment the action can fail to process and the method
+    /// will be aborted. To revert the changes, use [`ChessGameEngine::rollback`]
+    /// method. Since all changes are written in sequential order (sorted by topology,
+    /// see [`DirectedAcyclicGraph`]), rollback is just revert each change from last
+    /// added to first added.
     fn perform_actions(
         &mut self,
         piece: &ChessPiece,
@@ -591,8 +588,9 @@ impl ChessGameEngine {
                     // INFO: there's not so much verifications because engine assumes that the move
                     // definition is perfectly valid and check only at debug release.
                     debug_assert!(self.board[&context.target_cell].is_vacant());
-                    self.board[&context.target_cell] = self.board[&context.origin_cell].take();
+                    debug_assert!(self.board[&context.origin_cell].is_occupied());
 
+                    self.board[&context.target_cell] = self.board[&context.origin_cell].take();
                     changes.list.push(Change {
                         id: action.id.clone(),
                         kind: ChangeKind::PieceMoved {
@@ -605,8 +603,9 @@ impl ChessGameEngine {
                     // INFO: there's not so much verifications because engine assumes that the move
                     // definition is perfectly valid and check only at debug release.
                     debug_assert!(self.board[to].is_vacant());
-                    self.board[to] = self.board[from].take();
+                    debug_assert!(self.board[from].is_occupied());
 
+                    self.board[to] = self.board[from].take();
                     changes.list.push(Change {
                         id: action.id.clone(),
                         kind: ChangeKind::PieceMoved {
@@ -616,8 +615,6 @@ impl ChessGameEngine {
                     });
                 }
                 pieces::ActionKind::RemovePiece(position) => {
-                    // TODO: I'm unsure is there needed a transaction or what to do in case of
-                    // invalid state.
                     let target_cell =
                         self.find_position(&context.origin_cell, position, &context.target_cell)?;
 
@@ -629,11 +626,6 @@ impl ChessGameEngine {
                         continue;
                     };
 
-                    let asset = context
-                        .vocabulary
-                        .load_piece_asset(&target_piece.name)
-                        .expect("The piece definition expected to be loaded.");
-
                     changes.list.push(Change {
                         id: action.id.clone(),
                         kind: ChangeKind::PieceRemoved {
@@ -641,6 +633,11 @@ impl ChessGameEngine {
                             from: target_cell.clone(),
                         },
                     });
+
+                    let asset = context
+                        .vocabulary
+                        .load_piece_asset(&target_piece.name)
+                        .expect("The piece definition expected to be loaded.");
 
                     additional_actions.push((
                         target_piece.clone(),
@@ -654,12 +651,10 @@ impl ChessGameEngine {
                     ));
                 }
                 pieces::ActionKind::AddPiece { to, piece: value } => {
-                    // TODO: I'm unsure is there needed a transaction or what to do in case of
-                    // invalid state.
                     let target_cell =
                         self.find_position(&context.origin_cell, to, &context.target_cell)?;
 
-                    if let Square::Occupied(_) = self.board[&target_cell] {
+                    if self.board[&target_cell].is_occupied() {
                         return Err(MoveError {
                             kind: MoveErrorKind::AddPieceOnOccupiedSquare { cell: target_cell },
                             message: "Someone tried to add a piece to an occupied square"
@@ -669,14 +664,16 @@ impl ChessGameEngine {
 
                     let piece = match value {
                         pieces::Value::ChessPiece(chess_piece) => chess_piece,
-                        pieces::Value::FromRequest(name) => if let Some(request_answer) =context.request_answers.get(name) && let Value::ChessPiece(chess_piece) = request_answer {
-                            chess_piece
-                        } else {
-                            return Err(MoveError {
-                                kind: MoveErrorKind::InvalidValue { value: value.clone() },
-                                message: "The request answer should be a chess piece, but given another value.".to_string()
-                            })
-                        },
+                        pieces::Value::FromRequest(name) =>
+                            if let Some(request_answer) = context.request_answers.get(name)
+                                    && let Value::ChessPiece(chess_piece) = request_answer {
+                                chess_piece
+                            } else {
+                                return Err(MoveError {
+                                    kind: MoveErrorKind::InvalidValue { value: value.clone() },
+                                    message: "The request answer should be a chess piece, but given another value.".to_string()
+                                })
+                            },
                         _ => return Err(MoveError {
                             kind: MoveErrorKind::InvalidValue { value: value.clone() },
                             message: "Expected either a chess piece or the chess piece from request, but given another value.".to_string()
@@ -685,7 +682,6 @@ impl ChessGameEngine {
                     };
 
                     self.board[&target_cell] = Square::Occupied(piece.clone());
-
                     changes.list.push(Change {
                         id: action.id.clone(),
                         kind: ChangeKind::PieceAdded {
@@ -708,7 +704,7 @@ impl ChessGameEngine {
                     }
                 }
                 pieces::ActionKind::RemoveStateIf { name, conditions } => {
-                    let conditions_are_met = conditions.iter().all(|condition| {
+                    if conditions.iter().all(|condition| {
                         condition.is_met(
                             pieces::ConditionCheckContext {
                                 piece,
@@ -718,10 +714,7 @@ impl ChessGameEngine {
                             },
                             self,
                         )
-                    });
-
-                    if conditions_are_met
-                        && let Some(state_value) = self.states.remove(name.clone())
+                    }) && let Some(state_value) = self.states.remove(name.clone())
                     {
                         changes.list.push(Change {
                             id: action.id.clone(),
@@ -730,7 +723,7 @@ impl ChessGameEngine {
                                 state_value,
                             },
                         });
-                    } else if conditions_are_met && let Some(id) = &action.id {
+                    } else if let Some(id) = &action.id {
                         skipped_nodes.insert(id.clone());
                     }
                 }
@@ -790,7 +783,7 @@ impl ChessGameEngine {
             .extend(
                 actions
                     .dependency_grap()
-                    .clone_with_skipped_nodes(actions.split_items_ref().1, skipped_nodes),
+                    .clone_with_skipped_nodes(skipped_nodes),
             )
             .expect("Two dependencies graphs expected to be non-overlapping");
 
@@ -799,6 +792,56 @@ impl ChessGameEngine {
         }
 
         Ok(())
+    }
+
+    /// Reverts all changes that are made in erronous case.
+    ///
+    /// The changes should be sorted by topology, in other words
+    /// they shouldn't be modified after [`ChessGameEngine::perform_actions`]'s
+    /// failure.
+    ///
+    /// In the list the first added change has to be at the begin
+    /// of the list, and the last added change as to be at the
+    /// end of the list.
+    fn rollback(&mut self, changes: Changes) {
+        for change in changes.list.into_iter().rev() {
+            self.revert_change(&change);
+        }
+    }
+
+    /// Reverts a particular change in the chess game engine.
+    ///
+    /// Since revreting is very simple process, it has
+    /// extracted into the method.
+    fn revert_change(&mut self, change: &Change) {
+        match &change.kind {
+            ChangeKind::PieceMoved { from, to } => {
+                self.board[from] = self.board[to].take();
+            }
+            ChangeKind::PieceRemoved { piece, from } => {
+                self.board[from] = Square::Occupied(piece.clone());
+            }
+            ChangeKind::PieceAdded { to, .. } => {
+                self.board[to].take();
+            }
+            ChangeKind::AddedState { state_key, .. } => {
+                self.states.remove(state_key.clone());
+            }
+            ChangeKind::RemovedState {
+                state_key,
+                state_value,
+            } => {
+                self.states.insert(state_key.clone(), state_value.clone());
+            }
+            ChangeKind::ReplacedState {
+                state_key,
+                old_state_value,
+                ..
+            } => {
+                self.states
+                    .insert(state_key.clone(), old_state_value.clone());
+            }
+        }
     }
 
     fn collect_attack_squares(&mut self, chess_vocabulary: &ChessVocabulary) {
@@ -938,7 +981,7 @@ impl ChessGameEngine {
                         kind: MoveErrorKind::MissingState {
                             state_key: state_key.clone(),
                         },
-                        message: "A required state for capture target square is absent in registry"
+                        message: "A required state for locating position is absent in registry"
                             .to_string(),
                     });
                 };
@@ -949,7 +992,7 @@ impl ChessGameEngine {
                             state_key: state_key.clone(),
                             state_value: state_value.clone(),
                         },
-                        message: "The state value is invalid for capture target square".to_string(),
+                        message: "The state value is not the square".to_string(),
                     });
                 };
 
@@ -958,36 +1001,25 @@ impl ChessGameEngine {
         }
     }
 
+    /// Resolves a square from [`pieces::Square`] struct.
+    ///
+    /// Since the [`pieces::Square`] defines arbitrary position
+    /// of a specific square, the method's responsibility to
+    /// locate it.
+    ///
+    /// If the resolved square is invalid, the error will be
+    /// returned.
     fn resolve_square(
         origin_cell: &BoardCell,
         square: &pieces::Square,
         target_square_of_move: &BoardCell,
     ) -> Result<BoardCell, MoveError> {
         Ok(match square {
-            pieces::Square::Origin => return Err(MoveError {
-                kind: MoveErrorKind::TryCaptureOriginPiece {
-                    origin_cell: origin_cell.clone(),
-                },
-                message:
-                    "Tried to remove the moving piece, and it's forbidden in the chess game engine"
-                        .to_string(),
-            }),
+            pieces::Square::Origin => origin_cell.clone(),
             pieces::Square::Target => target_square_of_move.clone(),
-            pieces::Square::Explicit(board_cell) => {
-                if board_cell == origin_cell {
-                    return Err(MoveError {
-                        kind: MoveErrorKind::TryCaptureOriginPiece { origin_cell: origin_cell.clone() },
-                        message: "Tried to remove the moving piece, and it's forbidden in the chess game engine".to_string(),
-                    });
-                }
-
-                board_cell.clone()
-            }
+            pieces::Square::Explicit(board_cell) => board_cell.clone(),
             pieces::Square::OffsetFromOrigin(vector) => {
-                let row = origin_cell.row.clone() + vector.y();
-                let col = origin_cell.col.clone() + vector.x();
-
-                let (Some(row), Some(col)) = (row, col) else {
+                let Some(target_cell) = origin_cell.clone() + vector else {
                     return Err(MoveError {
                         kind: MoveErrorKind::OutOfBounds {
                             origin_cell: origin_cell.clone(),
@@ -997,14 +1029,6 @@ impl ChessGameEngine {
                             .to_string(),
                     });
                 };
-
-                let target_cell = BoardCell { col, row };
-                if &target_cell == origin_cell {
-                    return Err(MoveError {
-                        kind: MoveErrorKind::TryCaptureOriginPiece { origin_cell: origin_cell.clone() },
-                        message: "Tried to remove the moving piece, and it's forbidden in the chess game engine".to_string(),
-                    });
-                }
 
                 target_cell
             }
@@ -1399,6 +1423,10 @@ enum Square {
 impl Square {
     fn is_vacant(&self) -> bool {
         matches!(self, Square::Vacant)
+    }
+
+    fn is_occupied(&self) -> bool {
+        matches!(self, Square::Occupied(_))
     }
 
     fn take(&mut self) -> Square {

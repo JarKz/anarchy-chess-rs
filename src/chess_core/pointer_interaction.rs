@@ -8,19 +8,16 @@ use bevy::{
     render::render_resource::AsBindGroup,
     sprite_render::{Material2d, Material2dPlugin},
 };
-use bevy_resvg::{
-    effects::components::{SvgSize, Unit},
-    raster::component::Svg,
-};
+use bevy_resvg::vector::asset::SvgAsset;
 
 use crate::{
-    animation_functions::EaseOutSine,
+    animation_functions::{EaseInCubic, EaseOutSine},
     chess_core::{
         BOARD_MARKS_Z, BoardAndPieces, BoardEntities, BoardInputState, ChessGameEngine,
-        DEFAULT_PIECE_SIZE, DRAGGING_PIECE_Z, HIGHLIGHT_ARROW_Z, MoveProcessingContext,
+        ChessPieceBundle, DRAGGING_PIECE_Z, HIGHLIGHT_ARROW_Z, MoveProcessingContext,
         OUTLINE_MARK_Z, PIECE_Z, ProcessMoves, REQUEST_UI_Z, Square,
         board::{AsIndex, BoardCell, BoardGeometry, CellPosition},
-        pieces::{self, CandidateMove, ChessPiece, ChessPieceName, ChessVocabulary, Value},
+        pieces::{self, CandidateMove, ChessPiece, ChessVocabulary, Value},
     },
 };
 
@@ -54,7 +51,7 @@ impl Plugin for PointerInteractionPlugin {
                         .run_if(resource_changed::<BoardGeometry>),
                     action_mark_appearance,
                     animate_ripples,
-                    initial_resize_select_pieces,
+                    animate_hovered_select_piece_option,
                 ),
             )
             .add_systems(PostUpdate, (handle_mouse_interaction, move_dragging_piece))
@@ -71,7 +68,8 @@ impl Plugin for PointerInteractionPlugin {
             .add_observer(make_highlight)
             .add_observer(remove_user_hihglights)
             .add_observer(show_request)
-            .add_observer(on_select_piece_in_request_window);
+            .add_observer(on_select_piece_in_request_window)
+            .add_observer(hover_select_piece_option);
     }
 }
 
@@ -150,8 +148,10 @@ struct LmbReleased {
 
 #[derive(Event)]
 struct ProcessPieceMove {
+    origin_piece: Entity,
     origin_cell: BoardCell,
     origin_piece_translation: Option<Vec2>,
+
     candidate: CandidateMove,
     request_answers: HashMap<Box<str>, Value>,
 }
@@ -198,7 +198,6 @@ struct RemoveUserHihglights;
 #[derive(Event)]
 struct MakeRequest;
 
-// TODO: for future hover animation on select piece options
 #[derive(Event)]
 struct PointerHover {
     position: Vec2,
@@ -510,6 +509,69 @@ struct RequestPopUpWindow;
 #[derive(Component)]
 struct SelectPieceOption;
 
+#[derive(Component)]
+struct HoverScale {
+    is_hovered: bool,
+    max_factor: f32,
+    elapsed: f32,
+    duration: f32,
+}
+
+#[derive(Bundle)]
+struct SelectPiecesWindowBundle {
+    kind: RequestPopUpWindow,
+    mesh: Mesh2d,
+    material: MeshMaterial2d<ColorMaterial>,
+    transform: Transform,
+}
+
+impl SelectPiecesWindowBundle {
+    fn new(
+        total_options: f32,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<ColorMaterial>,
+        board_geometry: &BoardGeometry,
+    ) -> Self {
+        Self {
+            kind: RequestPopUpWindow,
+            mesh: Mesh2d(meshes.add(Rectangle::new(total_options, 1.0))),
+            material: MeshMaterial2d(materials.add(Color::from(WHITE))),
+            transform: Transform::from_translation(
+                board_geometry.cell_board_center().extend(REQUEST_UI_Z),
+            )
+            .with_scale(Vec3::splat(board_geometry.cell_size())),
+        }
+    }
+}
+
+#[derive(Bundle)]
+struct SelectPieceOptionBundle {
+    kind: SelectPieceOption,
+    chess_piece_bundle: ChessPieceBundle,
+    hover_scale: HoverScale,
+    transform: Transform,
+}
+
+impl SelectPieceOptionBundle {
+    fn new(piece: ChessPiece, handle: Handle<SvgAsset>, total_options: f32, index: f32) -> Self {
+        Self {
+            kind: SelectPieceOption,
+            chess_piece_bundle: ChessPieceBundle::new(piece, handle),
+            hover_scale: HoverScale {
+                is_hovered: false,
+                max_factor: 1.2,
+                elapsed: 0.0,
+                duration: 0.2,
+            },
+            transform: Transform::from_translation(vec3(
+                -total_options / 2.0 + 0.5 + 1.0 * index,
+                0.0,
+                REQUEST_UI_Z,
+            )),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn show_request(
     _event: On<MakeRequest>,
@@ -522,10 +584,7 @@ fn show_request(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
 
-    chess_game_engine: Res<ChessGameEngine>,
     chess_vocabulary: ChessVocabulary,
-
-    mut pieces_query: Query<&mut Transform, With<ChessPiece>>,
 ) {
     let PointerInteraction::PerformingRequest {
         candidate_move,
@@ -540,13 +599,11 @@ fn show_request(
     };
 
     if *request_index >= candidate_move.requests.len() {
-        if let Ok(mut transform) = pieces_query.get_mut(*selected_piece) {
-            transform.translation.z = PIECE_Z;
-        }
-
         commands.trigger(ProcessPieceMove {
+            origin_piece: *selected_piece,
             origin_cell: origin_cell.clone(),
             origin_piece_translation: *origin_piece_translation,
+
             candidate: candidate_move.clone(),
             request_answers: request_answers.clone(),
         });
@@ -573,7 +630,7 @@ fn show_request(
                 })
                 .map(|(piece, asset)| {
                     (
-                        asset.definition.short_name.clone(),
+                        piece,
                         match &piece.color {
                             pieces::ChessPieceColor::White => asset.images.white.clone(),
                             pieces::ChessPieceColor::Black => asset.images.black.clone(),
@@ -584,30 +641,19 @@ fn show_request(
             let total_images = images.len() as f32;
 
             commands
-                .spawn((
-                    RequestPopUpWindow,
-                    Mesh2d(meshes.add(Rectangle::new(total_images, 1.0))),
-                    MeshMaterial2d(materials.add(Color::from(WHITE))),
-                    Transform::from_translation(
-                        board_geometry.cell_board_center().extend(REQUEST_UI_Z),
-                    )
-                    .with_scale(Vec3::splat(board_geometry.cell_size())),
+                .spawn(SelectPiecesWindowBundle::new(
+                    total_images,
+                    &mut meshes,
+                    &mut materials,
+                    &board_geometry,
                 ))
                 .with_children(|parent| {
-                    for (index, (name, image)) in images.enumerate() {
-                        parent.spawn((
-                            SelectPieceOption,
-                            ChessPiece {
-                                name: ChessPieceName(name),
-                                color: chess_game_engine.active_color.clone(),
-                            },
-                            Svg(image),
-                            SvgSize::both(Unit::pixels(DEFAULT_PIECE_SIZE)),
-                            Transform::from_translation(vec3(
-                                -total_images / 2.0 + 0.5 + 1.0 * index as f32,
-                                0.0,
-                                REQUEST_UI_Z,
-                            )),
+                    for (index, (piece, image)) in images.enumerate() {
+                        parent.spawn(SelectPieceOptionBundle::new(
+                            piece.clone(),
+                            image,
+                            total_images,
+                            index as f32,
                         ));
                     }
                 });
@@ -693,11 +739,50 @@ fn on_select_piece_in_request_window(
     }
 }
 
-fn initial_resize_select_pieces(
-    piece_sprites: Query<&mut Sprite, (Added<Sprite>, With<SelectPieceOption>)>,
+fn hover_select_piece_option(
+    event: On<PointerHover>,
+
+    _window: Single<(), With<RequestPopUpWindow>>,
+    board_geometry: Res<BoardGeometry>,
+
+    select_pieces: Query<(&mut HoverScale, &GlobalTransform), With<SelectPieceOption>>,
 ) {
-    for mut sprite in piece_sprites {
-        sprite.custom_size = Some(Vec2::splat(1.0));
+    let cell_size = board_geometry.cell_size();
+
+    for (mut hover_scale, global_transform) in select_pieces {
+        let position = global_transform.translation().xy();
+
+        let bottom_left_corner = position - Vec2::splat(cell_size / 2.0);
+        let top_right_corner = position + Vec2::splat(cell_size / 2.0);
+
+        hover_scale.is_hovered = (bottom_left_corner.x..top_right_corner.x)
+            .contains(&event.position.x)
+            && (bottom_left_corner.y..top_right_corner.y).contains(&event.position.y);
+    }
+}
+
+fn animate_hovered_select_piece_option(
+    _window: Single<(), With<RequestPopUpWindow>>,
+
+    time: Res<Time>,
+    select_pieces: Query<(&mut HoverScale, &mut Transform), With<SelectPieceOption>>,
+) {
+    let delta_time = time.delta_secs();
+    for (mut hover_scale, mut transform) in select_pieces {
+        hover_scale.elapsed = (hover_scale.elapsed
+            + if hover_scale.is_hovered {
+                delta_time
+            } else {
+                -delta_time
+            })
+        .clamp(0.0, hover_scale.duration);
+
+        let progress = hover_scale.elapsed / hover_scale.duration;
+        let eased_progress = progress.ease_in_cubic();
+        let min_factor = 1.0;
+
+        transform.scale = Vec3::splat(min_factor)
+            + Vec3::splat((hover_scale.max_factor - min_factor) * eased_progress);
     }
 }
 
@@ -709,23 +794,29 @@ fn process_piece_move(
     chess_vocabulary: ChessVocabulary,
     mut chess_game_engine: ResMut<ChessGameEngine>,
 ) {
-    let move_info = chess_game_engine
-        .make_move(
-            &event.candidate,
-            MoveProcessingContext {
+    match chess_game_engine.make_move(
+        &event.candidate,
+        MoveProcessingContext {
+            origin_cell: event.origin_cell.clone(),
+            target_cell: event.candidate.target_square.clone(),
+            request_answers: event.request_answers.clone(),
+            vocabulary: &chess_vocabulary,
+        },
+    ) {
+        Ok(move_info) => {
+            commands.trigger(ProcessMoves {
                 origin_cell: event.origin_cell.clone(),
-                target_cell: event.candidate.target_square.clone(),
-                request_answers: event.request_answers.clone(),
-                vocabulary: &chess_vocabulary,
-            },
-        )
-        .expect("The move is legal");
-
-    commands.trigger(ProcessMoves {
-        origin_cell: event.origin_cell.clone(),
-        move_info,
-        origin_piece_translation: event.origin_piece_translation,
-    });
+                move_info,
+                origin_piece_translation: event.origin_piece_translation,
+            });
+        }
+        Err(err) => {
+            error!("{err}");
+            commands.trigger(ReturnPiece {
+                entity: event.origin_piece,
+            });
+        }
+    }
 }
 
 fn move_dragging_piece(

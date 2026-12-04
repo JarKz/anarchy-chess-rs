@@ -571,37 +571,38 @@ where
     /// And the `C` node depends on `D`, therefore the topological traverse
     /// of these nodes will be: `[D, C, A]`. So, even with skippind nodes
     /// the order will remain correct.
-    pub fn clone_with_skipped_nodes<Item>(
-        &self,
-        named_items: HashMap<Id, &Item>,
-        skipped_nodes: HashSet<Id>,
-    ) -> Self
+    pub fn clone_with_skipped_nodes(&self, skipped_nodes: HashSet<Id>) -> Self
     where
         Id: Clone,
-        Item: DependencyRelations<Id>,
     {
         let mut dependency_graph = self.clone();
+        let mut inverted_dependency_graph = self.clone_inverted();
 
         for skipped_node in skipped_nodes {
-            let Some(node) = named_items.get(&skipped_node) else {
+            let Some(dependencies) = dependency_graph.inner.remove(&skipped_node) else {
+                continue;
+            };
+
+            let Some(dependents) = inverted_dependency_graph.inner.remove(&skipped_node) else {
                 unreachable!();
             };
 
-            dependency_graph.inner.remove(&skipped_node);
-
-            let dependents = node.dependents();
-            let dependencies = node.depends_on();
-
-            for dependent in dependents {
+            for dependent in &dependents {
                 let dependent_node = dependency_graph
                     .inner
                     .get_mut(dependent)
-                    .expect("The node should exists.");
+                    .expect("The node should exist.");
                 dependent_node.remove(&skipped_node);
+                dependent_node.extend(dependencies.clone());
+            }
 
-                for dependency in dependencies {
-                    dependent_node.insert(dependency.clone());
-                }
+            for dependency in dependencies {
+                let dependency_node = inverted_dependency_graph
+                    .inner
+                    .get_mut(&dependency)
+                    .expect("The node should exist.");
+                dependency_node.remove(&skipped_node);
+                dependency_node.extend(dependents.clone());
             }
         }
 
@@ -793,4 +794,65 @@ where
     /// This method shouyld return a list, containing
     /// the `A`, calling on the `B.`
     fn dependents(&self) -> &HashSet<Id>;
+}
+
+#[cfg(test)]
+mod test {
+    use bevy::platform::collections::{HashMap, HashSet};
+
+    use crate::types::dag::{DependencyGraph, DependencyRelations, Get, NodeId};
+
+    struct Item {
+        id: NodeId,
+        dependencies: HashSet<NodeId>,
+        dependents: HashSet<NodeId>,
+    }
+
+    impl Get<NodeId> for Item {
+        fn get(&self) -> Option<&NodeId> {
+            Some(&self.id)
+        }
+    }
+
+    impl DependencyRelations<NodeId> for Item {
+        fn dependents(&self) -> &HashSet<NodeId> {
+            &self.dependents
+        }
+
+        fn depends_on(&self) -> &HashSet<NodeId> {
+            &self.dependencies
+        }
+    }
+
+    #[test]
+    fn check_clone_with_skipped_nodes() {
+        let dependency_graph = DependencyGraph::try_from(
+            &[
+                Item {
+                    id: NodeId("A".into()),
+                    dependencies: HashSet::from([NodeId("B".into())]),
+                    dependents: HashSet::new(),
+                },
+                Item {
+                    id: NodeId("B".into()),
+                    dependencies: HashSet::from([NodeId("C".into())]),
+                    dependents: HashSet::new(),
+                },
+                Item {
+                    id: NodeId("C".into()),
+                    dependencies: HashSet::new(),
+                    dependents: HashSet::new(),
+                },
+            ][..],
+        )
+        .unwrap();
+
+        let new_dependency_graph = dependency_graph
+            .clone_with_skipped_nodes(HashSet::from([NodeId("B".into()), NodeId("C".into())]));
+
+        assert_eq!(
+            new_dependency_graph.inner,
+            HashMap::from([(NodeId("A".into()), HashSet::new())])
+        )
+    }
 }

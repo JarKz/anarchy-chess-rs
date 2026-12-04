@@ -3,9 +3,9 @@ use bevy_resvg::plugin::SvgPlugin;
 
 use crate::chess_core::ChessCorePlugin;
 
+mod animation_functions;
 mod chess_core;
 mod fen;
-mod animation_functions;
 mod types;
 
 fn main() {
