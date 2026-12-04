@@ -20,7 +20,7 @@ use crate::{
         DEFAULT_PIECE_SIZE, DRAGGING_PIECE_Z, HIGHLIGHT_ARROW_Z, MoveProcessingContext,
         OUTLINE_MARK_Z, PIECE_Z, ProcessMoves, REQUEST_UI_Z, Square,
         board::{AsIndex, BoardCell, BoardGeometry, CellPosition},
-        pieces::{self, CandidateMove, ChessPiece, ChessPieceName, ChessVocabulary},
+        pieces::{self, CandidateMove, ChessPiece, ChessPieceName, ChessVocabulary, Value},
     },
 };
 
@@ -153,7 +153,7 @@ struct ProcessPieceMove {
     origin_cell: BoardCell,
     origin_piece_translation: Option<Vec2>,
     candidate: CandidateMove,
-    request_answers: HashMap<Box<str>, Box<str>>,
+    request_answers: HashMap<Box<str>, Value>,
 }
 
 #[derive(Event)]
@@ -219,7 +219,7 @@ pub enum PointerInteraction {
         candidate_move: CandidateMove,
 
         request_index: usize,
-        request_answers: HashMap<Box<str>, Box<str>>,
+        request_answers: HashMap<Box<str>, Value>,
 
         selected_piece: Entity,
         origin_cell: BoardCell,
@@ -561,15 +561,22 @@ fn show_request(
         pieces::RequestKind::SelectPiece { variants } => {
             let images = variants
                 .iter()
-                .map(|piece_name| {
-                    chess_vocabulary
-                        .load_piece_asset(&ChessPieceName(piece_name.to_string()))
-                        .expect("All chess pieces have to be loaded and existed in vocabulary")
+                .map(|value| {
+                    let Value::ChessPiece(piece) = value else {
+                        unreachable!();
+                    };
+
+                    (
+                        piece,
+                        chess_vocabulary
+                            .load_piece_asset(&piece.name)
+                            .expect("All chess pieces have to be loaded and existed in vocabulary"),
+                    )
                 })
-                .map(|asset| {
+                .map(|(piece, asset)| {
                     (
                         asset.definition.short_name.clone(),
-                        match &chess_game_engine.active_color {
+                        match &piece.color {
                             pieces::ChessPieceColor::White => asset.images.white.clone(),
                             pieces::ChessPieceColor::Black => asset.images.black.clone(),
                         },
@@ -662,7 +669,7 @@ fn on_select_piece_in_request_window(
 
             request_answers.insert(
                 candidate_move.requests[*request_index].name.clone(),
-                piece.name.0.clone().into_boxed_str(),
+                Value::ChessPiece(piece.clone()),
             );
 
             *request_index += 1;
@@ -706,9 +713,10 @@ fn process_piece_move(
 ) {
     let move_info = chess_game_engine
         .make_move(
-            &event.origin_cell,
             &event.candidate,
             MoveProcessingContext {
+                origin_cell: event.origin_cell.clone(),
+                target_cell: event.candidate.target_square.clone(),
                 request_answers: event.request_answers.clone(),
                 vocabulary: &chess_vocabulary,
             },

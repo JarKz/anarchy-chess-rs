@@ -7,13 +7,16 @@ use bevy::{
     prelude::*,
 };
 use bevy_resvg::prelude::*;
-use derive_more::Display;
-use serde::{Deserialize, Serialize};
+use derive_more::{Display, From};
+use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
-use crate::chess_core::{
-    ChessGameEngine, Side, StateName,
-    board::{BoardCell, Column, Row},
+use crate::{
+    chess_core::{
+        ChessGameEngine, Side, StateName,
+        board::{BoardCell, Column, Row},
+    },
+    types::dag::{DependencyGraph, DependencyRelations, DirectedAcyclicGraph, Get, NodeId},
 };
 
 /// The plugin of a chess pieces.
@@ -114,11 +117,13 @@ impl ChessPieceStorage {
 }
 
 /// An unique chess piece name, used as key to a specific chess piece asset if available.
-#[derive(Debug, PartialEq, Eq, Hash, Clone)]
+#[derive(Debug, PartialEq, Eq, Hash, Clone, Deserialize, From, Display)]
+#[from(String)]
+#[serde(from = "String")]
 pub struct ChessPieceName(pub String);
 
 /// A short chess piece description, used only for rendering.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Deserialize)]
 pub struct ChessPiece {
     pub name: ChessPieceName,
     pub color: ChessPieceColor,
@@ -184,7 +189,7 @@ pub struct ChessPieceDefinition {
 
     /// The action list that should be triggered when a piece has removed
     /// from the board.
-    pub on_removed: Vec<Action>,
+    pub on_removed: Actions,
 
     /// The list of movement rules of the chess pieces.
     pub movement_rules: Vec<MovementRule>,
@@ -226,12 +231,8 @@ pub struct MovementRule {
     /// an obstruction on a generation way.
     pub on_obstruction: ObstructionBehavior,
 
-    /// The definition on what should the piece behave when it met
-    /// an opposite piece to capture.
-    pub on_capture: CaptureBehavior,
-
     /// The list of actions that must be performed.
-    pub actions: Vec<Action>,
+    pub actions: Actions,
 }
 
 impl MovementRule {
@@ -323,14 +324,13 @@ impl MovementRule {
 
             let target_square = &chess_game_engine.board[&square];
 
-            let mut candidate_square = CandidateMove {
+            let candidate_square = CandidateMove {
                 target_square: square,
                 requests: self.requests.clone(),
                 actions: self.actions.clone(),
-                capture: None,
             };
 
-            let on_obstruction_actions = match target_square {
+            let on_obstruction_action = match target_square {
                 super::Square::Vacant => &self.on_obstruction.on_empty,
                 super::Square::Occupied(other_piece) => {
                     if piece.color.is_ally(&other_piece.color) {
@@ -342,17 +342,12 @@ impl MovementRule {
             };
 
             let mut to_stop = false;
-            for on_obstruction_action in on_obstruction_actions {
-                match on_obstruction_action {
-                    ObstructionAction::Capture => {
-                        candidate_square.capture = Some(self.on_capture.clone())
-                    }
-                    ObstructionAction::Discard => {
-                        break 'square_generation;
-                    }
-                    ObstructionAction::Stop => to_stop = true,
-                    ObstructionAction::Continue => (),
+            match on_obstruction_action {
+                ObstructionAction::Discard => {
+                    break 'square_generation;
                 }
+                ObstructionAction::Stop => to_stop = true,
+                ObstructionAction::Continue => (),
             }
 
             candidates.push(candidate_square);
@@ -366,12 +361,11 @@ impl MovementRule {
     }
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct CandidateMove {
     pub target_square: BoardCell,
     pub requests: Vec<Request>,
-    pub actions: Vec<Action>,
-    pub capture: Option<CaptureBehavior>,
+    pub actions: Actions,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -448,7 +442,9 @@ impl Condition {
                 | Value::OriginColumn
                 | Value::TargetColumn
                 | Value::SelfColor
-                | Value::Color(_) => false,
+                | Value::Color(_)
+                | Value::ChessPiece(_)
+                | Value::FromRequest(_) => false,
             },
             Condition::Equal(lhs, rhs) => {
                 lhs.encode_to_string(condition_check_context.clone(), chess_game_engine)
@@ -484,7 +480,9 @@ impl Condition {
                 | Value::OriginRow
                 | Value::TargetRow
                 | Value::Row(_)
-                | Value::Column(_) => false,
+                | Value::Column(_)
+                | Value::ChessPiece(_)
+                | Value::FromRequest(_) => false,
             },
             Condition::Not(move_condition) => {
                 !move_condition.is_met(condition_check_context, chess_game_engine)
@@ -528,7 +526,9 @@ impl Condition {
                 | Value::OriginColumn
                 | Value::TargetColumn
                 | Value::SelfColor
-                | Value::Color(_) => false,
+                | Value::Color(_)
+                | Value::ChessPiece(_)
+                | Value::FromRequest(_) => false,
             },
             Condition::IgnoreAtAttackGeneration(condition) => {
                 condition_check_context
@@ -576,8 +576,24 @@ pub struct Request {
 pub enum RequestKind {
     /// Requests a user/player to select a piece from the list.
     SelectPiece {
-        variants: Vec<Box<str>>,
+        #[serde(deserialize_with = "variant_deserializer")]
+        variants: Vec<Value>,
+    },
+}
+
+fn variant_deserializer<'de, D>(deserializer: D) -> Result<Vec<Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let values = <Vec<Value>>::deserialize(deserializer)?;
+
+    for value in &values {
+        if !matches!(value, Value::ChessPiece(_)) {
+            return Err(serde::de::Error::custom("Expected a chess piece."));
+        }
     }
+
+    Ok(values)
 }
 
 #[derive(Clone)]
@@ -723,6 +739,18 @@ pub enum Value {
     ///
     /// It helps to determine on which side the piece.
     Color(ChessPieceColor),
+
+    /// The chess piece.
+    ///
+    /// Usually uses to put on the board. Can be defined explicitly or get by
+    /// [`Value::FromRequest`].
+    ChessPiece(ChessPiece),
+
+    /// The value that has get from requests.
+    ///
+    /// The definition cannot know the actual value and the chess game engine
+    /// resolves the actual value.
+    FromRequest(Box<str>),
 }
 
 impl Value {
@@ -748,6 +776,10 @@ impl Value {
             }
             Value::SelfColor => format!("color:{}", condition_check_context.piece.color),
             Value::Color(chess_piece_color) => format!("color:{chess_piece_color}"),
+            Value::ChessPiece(chess_piece) => {
+                format!("piece:{};color:{}", chess_piece.name, chess_piece.color)
+            }
+            Value::FromRequest(request_name) => format!("request_name:{request_name}"),
         }
     }
 }
@@ -823,75 +855,52 @@ impl Square {
 
 #[derive(Debug, Deserialize)]
 pub struct ObstructionBehavior {
-    #[serde(deserialize_with = "validate_actions")]
-    pub on_ally: Vec<ObstructionAction>,
-    #[serde(deserialize_with = "validate_actions")]
-    pub on_enemy: Vec<ObstructionAction>,
-    #[serde(deserialize_with = "validate_actions")]
-    pub on_empty: Vec<ObstructionAction>,
+    pub on_ally: ObstructionAction,
+    pub on_enemy: ObstructionAction,
+    pub on_empty: ObstructionAction,
 }
 
 #[derive(Debug, Deserialize)]
 pub enum ObstructionAction {
-    Capture,
     Discard,
     Stop,
     Continue,
 }
 
-fn validate_actions<'de, D>(deserializer: D) -> Result<Vec<ObstructionAction>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let actions = Vec::<ObstructionAction>::deserialize(deserializer)?;
-
-    if actions.is_empty() {
-        return Err(serde::de::Error::custom(
-            "The obstruction actions cannot be empty",
-        ));
-    }
-
-    let mut contains_controls = false;
-
-    for action in &actions {
-        match action {
-            ObstructionAction::Discard | ObstructionAction::Stop | ObstructionAction::Continue => {
-                if contains_controls {
-                    return Err(serde::de::Error::custom(
-                        "There's must be a single control obstruction action",
-                    ));
-                }
-
-                contains_controls = true;
-            }
-            _ => (),
-        }
-    }
-
-    if !matches!(
-        actions
-            .last()
-            .expect("There should be at least one obstruction action"),
-        ObstructionAction::Discard | ObstructionAction::Stop | ObstructionAction::Continue
-    ) {
-        return Err(serde::de::Error::custom(
-            "The control obstruction action should be placed at the end",
-        ));
-    }
-
-    Ok(actions)
+#[derive(Debug, Clone)]
+pub struct Actions {
+    list: Vec<Action>,
+    dependency_graph: DependencyGraph<NodeId>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
-pub enum CaptureBehavior {
-    DoNothing,
-    RemovePiece(CaptureTarget),
+pub struct Action {
+    #[serde(default)]
+    pub id: Option<NodeId>,
+
+    pub kind: ActionKind,
+
+    #[serde(default)]
+    before: HashSet<NodeId>,
+
+    #[serde(default)]
+    after: HashSet<NodeId>,
 }
 
-#[derive(Debug, Deserialize, Clone)]
-pub enum CaptureTarget {
-    Square(Square),
-    State(Side<StateName>),
+impl Get<NodeId> for Action {
+    fn get(&self) -> Option<&NodeId> {
+        self.id.as_ref()
+    }
+}
+
+impl DependencyRelations<NodeId> for Action {
+    fn depends_on(&self) -> &HashSet<NodeId> {
+        &self.after
+    }
+
+    fn dependents(&self) -> &HashSet<NodeId> {
+        &self.before
+    }
 }
 
 /// The list of actions that have to be performed.
@@ -903,14 +912,24 @@ pub enum CaptureTarget {
 /// that removes "kingside_castling" state, but the chess game engine registers
 /// only when the mentioned state exists, otherwise it'll be skipped.
 #[derive(Debug, Deserialize, Clone)]
-pub enum Action {
+pub enum ActionKind {
     /// Move the piece itself to a selected destination square.
     MoveSelf,
 
     /// Move a piece form one square to another.
     ///
     /// It also affects any other pieces.
-    Move { from: BoardCell, to: BoardCell },
+    Move {
+        from: BoardCell,
+        to: BoardCell,
+    },
+
+    RemovePiece(Position),
+
+    AddPiece {
+        to: Position,
+        piece: Value,
+    },
 
     /// Remove the state.
     RemoveState(Side<StateName>),
@@ -930,9 +949,48 @@ pub enum Action {
 }
 
 #[derive(Debug, Deserialize, Clone)]
+pub enum Position {
+    Square(Square),
+    State(Side<StateName>),
+}
+
+#[derive(Debug, Deserialize, Clone)]
 pub enum StateLifetimeDeclaration {
     Eternal,
     Halfmoves(NonZeroU32),
+}
+
+impl<'de> Deserialize<'de> for Actions {
+    fn deserialize<D>(deserializer: D) -> std::prelude::v1::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let action_list = <Vec<Action>>::deserialize(deserializer)?;
+
+        let dependency_graph = match DependencyGraph::try_from(&*action_list) {
+            Ok(graph) => graph,
+            Err(err) => return Err(serde::de::Error::custom(err.to_string())),
+        };
+
+        Ok(Actions {
+            list: action_list,
+            dependency_graph,
+        })
+    }
+}
+
+impl DirectedAcyclicGraph<NodeId, Action> for Actions {
+    fn items(&self) -> &[Action] {
+        &self.list
+    }
+
+    fn into_items(self) -> Vec<Action> {
+        self.list
+    }
+
+    fn dependency_grap(&self) -> &DependencyGraph<NodeId> {
+        &self.dependency_graph
+    }
 }
 
 /// The 2D vector.

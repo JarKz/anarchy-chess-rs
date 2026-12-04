@@ -1,3 +1,5 @@
+#![enable(implicit_some)]
+
 ChessPieceDefinition(
     short_name: "R",
     full_name: "Rook",
@@ -5,57 +7,65 @@ ChessPieceDefinition(
     is_vip: false,
 
     on_removed: [
-        RemoveStateIf(
-            name: White("kingside_castling"),
-            conditions: [
-                Equal(
-                    SelfColor,
-                    Color(White)
-                ),
-                Equal(
-                    Square(Origin),
-                    Square(Explicit("h1"))
-                ),
-            ],
+        Action(
+            kind: RemoveStateIf(
+                name: White("kingside_castling"),
+                conditions: [
+                    Equal(
+                        SelfColor,
+                        Color(White)
+                    ),
+                    Equal(
+                        Square(Origin),
+                        Square(Explicit("h1"))
+                    ),
+                ],
+            ),
         ),
-        RemoveStateIf(
-            name: White("queenside_castling"),
-            conditions: [
-                Equal(
-                    SelfColor,
-                    Color(White)
-                ),
-                Equal(
-                    Square(Origin),
-                    Square(Explicit("a1"))
-                ),
-            ],
+        Action(
+            kind: RemoveStateIf(
+                name: White("queenside_castling"),
+                conditions: [
+                    Equal(
+                        SelfColor,
+                        Color(White)
+                    ),
+                    Equal(
+                        Square(Origin),
+                        Square(Explicit("a1"))
+                    ),
+                ],
+            ),
         ),
-        RemoveStateIf(
-            name: Black("kingside_castling"),
-            conditions: [
-                Equal(
-                    SelfColor,
-                    Color(Black)
-                ),
-                Equal(
-                    Square(Origin),
-                    Square(Explicit("h8"))
-                ),
-            ],
+        Action(
+            kind: RemoveStateIf(
+                name: Black("kingside_castling"),
+                conditions: [
+                    Equal(
+                        SelfColor,
+                        Color(Black)
+                    ),
+                    Equal(
+                        Square(Origin),
+                        Square(Explicit("h8"))
+                    ),
+                ],
+            ),
         ),
-        RemoveStateIf(
-            name: Black("queenside_castling"),
-            conditions: [
-                Equal(
-                    SelfColor,
-                    Color(Black)
-                ),
-                Equal(
-                    Square(Origin),
-                    Square(Explicit("a8"))
-                ),
-            ],
+        Action(
+            kind: RemoveStateIf(
+                name: Black("queenside_castling"),
+                conditions: [
+                    Equal(
+                        SelfColor,
+                        Color(Black)
+                    ),
+                    Equal(
+                        Square(Origin),
+                        Square(Explicit("a8"))
+                    ),
+                ],
+            ),
         ),
     ],
 
@@ -65,18 +75,10 @@ ChessPieceDefinition(
             conditions: [],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Capture,
-                    Stop,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Stop,
+                on_empty: Continue,
             ),
-            on_capture: RemovePiece(Square(Target)),
             generators: [
                 Vector(
                     direction: (
@@ -108,58 +110,76 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
-                RemoveStateIf(
-                    name: White("kingside_castling"),
-                    conditions: [
-                        Equal(
-                            SelfColor,
-                            Color(White)
-                        ),
-                        Equal(
-                            Square(Origin),
-                            Square(Explicit("h1"))
-                        ),
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "capture",
+                    kind: RemovePiece(Square(Target)),
+                    before: [
+                        "move",
                     ],
                 ),
-                RemoveStateIf(
-                    name: White("queenside_castling"),
-                    conditions: [
-                        Equal(
-                            SelfColor,
-                            Color(White)
-                        ),
-                        Equal(
-                            Square(Origin),
-                            Square(Explicit("a1"))
-                        ),
-                    ],
+                Action(
+                    kind: RemoveStateIf(
+                        name: White("kingside_castling"),
+                        conditions: [
+                            Equal(
+                                SelfColor,
+                                Color(White)
+                            ),
+                            Equal(
+                                Square(Origin),
+                                Square(Explicit("h1"))
+                            ),
+                        ],
+                    ),
                 ),
-                RemoveStateIf(
-                    name: Black("kingside_castling"),
-                    conditions: [
-                        Equal(
-                            SelfColor,
-                            Color(Black)
-                        ),
-                        Equal(
-                            Square(Origin),
-                            Square(Explicit("h8"))
-                        ),
-                    ],
+                Action(
+                    kind: RemoveStateIf(
+                        name: White("queenside_castling"),
+                        conditions: [
+                            Equal(
+                                SelfColor,
+                                Color(White)
+                            ),
+                            Equal(
+                                Square(Origin),
+                                Square(Explicit("a1"))
+                            ),
+                        ],
+                    ),
                 ),
-                RemoveStateIf(
-                    name: Black("queenside_castling"),
-                    conditions: [
-                        Equal(
-                            SelfColor,
-                            Color(Black)
-                        ),
-                        Equal(
-                            Square(Origin),
-                            Square(Explicit("a8"))
-                        ),
-                    ],
+                Action(
+                    kind: RemoveStateIf(
+                        name: Black("kingside_castling"),
+                        conditions: [
+                            Equal(
+                                SelfColor,
+                                Color(Black)
+                            ),
+                            Equal(
+                                Square(Origin),
+                                Square(Explicit("h8"))
+                            ),
+                        ],
+                    ),
+                ),
+                Action(
+                    kind: RemoveStateIf(
+                        name: Black("queenside_castling"),
+                        conditions: [
+                            Equal(
+                                SelfColor,
+                                Color(Black)
+                            ),
+                            Equal(
+                                Square(Origin),
+                                Square(Explicit("a8"))
+                            ),
+                        ],
+                    ),
                 ),
             ],
         ),

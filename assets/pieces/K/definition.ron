@@ -1,3 +1,5 @@
+#![enable(implicit_some)]
+
 ChessPieceDefinition(
     short_name: "K",
     full_name: "King",
@@ -9,21 +11,15 @@ ChessPieceDefinition(
     movement_rules: [
         MovementRule(
             move_type: Attack,
-            conditions: [],
+            conditions: [
+                Not(IsUnderAttack(Square(Target)))
+            ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Capture,
-                    Stop,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Stop,
+                on_empty: Continue,
             ),
-            on_capture: RemovePiece(Square(Target)),
             generators: [
                 Vector(
                     direction: (
@@ -83,57 +79,89 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
-                RemoveStateIf(
-                    name: White("kingside_castling"),
-                    conditions: [
-                        Equal(SelfColor, Color(White))
-                    ]
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
                 ),
-                RemoveStateIf(
-                    name: White("queenside_castling"),
-                    conditions: [
-                        Equal(SelfColor, Color(White))
-                    ]
+                Action(
+                    id: "capture",
+                    kind: RemovePiece(Square(Target)),
+                    before: [
+                        "move",
+                    ],
                 ),
-                RemoveStateIf(
-                    name: Black("kingside_castling"),
-                    conditions: [
-                        Equal(SelfColor, Color(Black))
-                    ]
+                Action(
+                    kind: RemoveStateIf(
+                        name: White("kingside_castling"),
+                        conditions: [
+                            Equal(
+                                SelfColor,
+                                Color(White)
+                            ),
+                        ],
+                    ),
                 ),
-                RemoveStateIf(
-                    name: Black("queenside_castling"),
-                    conditions: [
-                        Equal(SelfColor, Color(Black))
-                    ]
+                Action(
+                    kind: RemoveStateIf(
+                        name: White("queenside_castling"),
+                        conditions: [
+                            Equal(
+                                SelfColor,
+                                Color(White)
+                            ),
+                        ],
+                    ),
+                ),
+                Action(
+                    kind: RemoveStateIf(
+                        name: Black("kingside_castling"),
+                        conditions: [
+                            Equal(
+                                SelfColor,
+                                Color(Black)
+                            ),
+                        ],
+                    ),
+                ),
+                Action(
+                    kind: RemoveStateIf(
+                        name: Black("queenside_castling"),
+                        conditions: [
+                            Equal(
+                                SelfColor,
+                                Color(Black)
+                            ),
+                        ],
+                    ),
                 ),
             ],
         ),
         MovementRule(
             move_type: Special,
             conditions: [
-                Equal(SelfColor, Color(White)),
+                Equal(
+                    SelfColor,
+                    Color(White)
+                ),
                 IsTrue(State(White("kingside_castling"))),
                 Not(IsUnderAttack(Square(Origin))),
-                Not(IsUnderAttack(Square(OffsetFromOrigin((1, 0))))),
+                Not(IsUnderAttack(Square(OffsetFromOrigin((
+                                    1,
+                                    0,
+                                ))))),
                 Not(IsUnderAttack(Square(Target))),
-                IsEmpty(Square(OffsetFromOrigin((1, 0)))),
-                IsEmpty(Square(Target))
+                IsEmpty(Square(OffsetFromOrigin((
+                                1,
+                                0,
+                            )))),
+                IsEmpty(Square(Target)),
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Discard,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Discard,
+                on_empty: Continue,
             ),
-            on_capture: DoNothing,
             generators: [
                 Vector(
                     direction: (
@@ -144,39 +172,50 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
-                Move(
-                    from: "h1",
-                    to: "f1"
+                Action(
+                    kind: MoveSelf,
                 ),
-                RemoveState(White("kingside_castling"))
+                Action(
+                    kind: Move(
+                        from: "h1",
+                        to: "f1",
+                    ),
+                ),
+                Action(
+                    kind: RemoveState(White("kingside_castling")),
+                ),
             ],
         ),
         MovementRule(
             move_type: Special,
             conditions: [
-                Equal(SelfColor, Color(White)),
+                Equal(
+                    SelfColor,
+                    Color(White)
+                ),
                 IsTrue(State(White("queenside_castling"))),
                 Not(IsUnderAttack(Square(Origin))),
-                Not(IsUnderAttack(Square(OffsetFromOrigin((-1, 0))))),
+                Not(IsUnderAttack(Square(OffsetFromOrigin((
+                                    -1,
+                                    0,
+                                ))))),
                 Not(IsUnderAttack(Square(Target))),
-                IsEmpty(Square(OffsetFromOrigin((-1, 0)))),
+                IsEmpty(Square(OffsetFromOrigin((
+                                -1,
+                                0,
+                            )))),
                 IsEmpty(Square(Target)),
-                IsEmpty(Square(OffsetFromOrigin((-3, 0)))),
+                IsEmpty(Square(OffsetFromOrigin((
+                                -3,
+                                0,
+                            )))),
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Discard,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Discard,
+                on_empty: Continue,
             ),
-            on_capture: DoNothing,
             generators: [
                 Vector(
                     direction: (
@@ -187,38 +226,46 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
-                Move(
-                    from: "a1",
-                    to: "d1"
+                Action(
+                    kind: MoveSelf,
                 ),
-                RemoveState(White("queenside_castling"))
+                Action(
+                    kind: Move(
+                        from: "a1",
+                        to: "d1",
+                    ),
+                ),
+                Action(
+                    kind: RemoveState(White("queenside_castling")),
+                ),
             ],
         ),
         MovementRule(
             move_type: Special,
             conditions: [
-                Equal(SelfColor, Color(Black)),
+                Equal(
+                    SelfColor,
+                    Color(Black)
+                ),
                 IsTrue(State(Black("kingside_castling"))),
                 Not(IsUnderAttack(Square(Origin))),
-                Not(IsUnderAttack(Square(OffsetFromOrigin((1, 0))))),
+                Not(IsUnderAttack(Square(OffsetFromOrigin((
+                                    1,
+                                    0,
+                                ))))),
                 Not(IsUnderAttack(Square(Target))),
-                IsEmpty(Square(OffsetFromOrigin((1, 0)))),
-                IsEmpty(Square(Target))
+                IsEmpty(Square(OffsetFromOrigin((
+                                1,
+                                0,
+                            )))),
+                IsEmpty(Square(Target)),
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Discard,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Discard,
+                on_empty: Continue,
             ),
-            on_capture: DoNothing,
             generators: [
                 Vector(
                     direction: (
@@ -229,39 +276,50 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
-                Move(
-                    from: "h8",
-                    to: "f8"
+                Action(
+                    kind: MoveSelf,
                 ),
-                RemoveState(Black("kingside_castling"))
+                Action(
+                    kind: Move(
+                        from: "h8",
+                        to: "f8",
+                    ),
+                ),
+                Action(
+                    kind: RemoveState(Black("kingside_castling")),
+                ),
             ],
         ),
         MovementRule(
             move_type: Special,
             conditions: [
-                Equal(SelfColor, Color(Black)),
+                Equal(
+                    SelfColor,
+                    Color(Black)
+                ),
                 IsTrue(State(Black("queenside_castling"))),
                 Not(IsUnderAttack(Square(Origin))),
-                Not(IsUnderAttack(Square(OffsetFromOrigin((-1, 0))))),
+                Not(IsUnderAttack(Square(OffsetFromOrigin((
+                                    -1,
+                                    0,
+                                ))))),
                 Not(IsUnderAttack(Square(Target))),
-                IsEmpty(Square(OffsetFromOrigin((-1, 0)))),
+                IsEmpty(Square(OffsetFromOrigin((
+                                -1,
+                                0,
+                            )))),
                 IsEmpty(Square(Target)),
-                IsEmpty(Square(OffsetFromOrigin((-3, 0)))),
+                IsEmpty(Square(OffsetFromOrigin((
+                                -3,
+                                0,
+                            )))),
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Discard,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Discard,
+                on_empty: Continue,
             ),
-            on_capture: DoNothing,
             generators: [
                 Vector(
                     direction: (
@@ -272,12 +330,18 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
-                Move(
-                    from: "a8",
-                    to: "d8"
+                Action(
+                    kind: MoveSelf,
                 ),
-                RemoveState(Black("queenside_castling"))
+                Action(
+                    kind: Move(
+                        from: "a8",
+                        to: "d8",
+                    ),
+                ),
+                Action(
+                    kind: RemoveState(Black("queenside_castling")),
+                ),
             ],
         ),
     ],

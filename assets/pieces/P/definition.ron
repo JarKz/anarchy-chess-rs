@@ -1,11 +1,10 @@
+#![enable(implicit_some)]
+
 ChessPieceDefinition(
     short_name: "P",
     full_name: "Pawn",
-
     is_vip: false,
-
     on_removed: [],
-
     movement_rules: [
         // Side attacks on white
         MovementRule(
@@ -15,23 +14,18 @@ ChessPieceDefinition(
                     SelfColor,
                     Color(White)
                 ),
-                Not(Equal(OriginRow, Row('7'))),
+                Not(Equal(
+                        OriginRow,
+                        Row('7')
+                    )),
                 IgnoreAtAttackGeneration(Not(IsEmpty(Square(Target)))),
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Capture,
-                    Stop,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Stop,
+                on_empty: Continue,
             ),
-            on_capture: RemovePiece(Square(Target)),
             generators: [
                 Vector(
                     direction: (
@@ -49,7 +43,17 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "capture",
+                    kind: RemovePiece(Square(Target)),
+                    before: [
+                        "move",
+                    ],
+                ),
             ],
         ),
         // Side attacks on white (with promotion)
@@ -60,30 +64,42 @@ ChessPieceDefinition(
                     SelfColor,
                     Color(White)
                 ),
-                Equal(OriginRow, Row('7')),
+                Equal(
+                    OriginRow,
+                    Row('7')
+                ),
                 IgnoreAtAttackGeneration(Not(IsEmpty(Square(Target)))),
             ],
             requests: [
                 Request(
                     name: "promotion_piece",
                     kind: SelectPiece(
-                        variants: ["Q", "R", "B", "N"],
-                    )
-                )
+                        variants: [
+                            ChessPiece((
+                                    name: "Q",
+                                    color: White,
+                                )),
+                            ChessPiece((
+                                    name: "R",
+                                    color: White,
+                                )),
+                            ChessPiece((
+                                    name: "B",
+                                    color: White,
+                                )),
+                            ChessPiece((
+                                    name: "N",
+                                    color: White,
+                                )),
+                        ],
+                    ),
+                ),
             ],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Capture,
-                    Stop,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Stop,
+                on_empty: Continue,
             ),
-            on_capture: RemovePiece(Square(Target)),
             generators: [
                 Vector(
                     direction: (
@@ -101,7 +117,34 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "capture",
+                    kind: RemovePiece(Square(Target)),
+                    before: [
+                        "move",
+                    ],
+                ),
+                Action(
+                    id: "remove_pawn",
+                    kind: RemovePiece(Square(Target)),
+                    after: [
+                        "move",
+                    ],
+                ),
+                Action(
+                    id: "put_promoted_piece",
+                    kind: AddPiece(
+                        to: Square(Target),
+                        piece: FromRequest("promotion_piece"),
+                    ),
+                    after: [
+                        "remove_pawn",
+                    ],
+                ),
             ],
         ),
         // Left en passant on white
@@ -122,19 +165,10 @@ ChessPieceDefinition(
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Capture,
-                    Stop,
-                ],
-                on_empty: [
-                    Capture,
-                    Stop,
-                ],
+                on_ally: Discard,
+                on_enemy: Stop,
+                on_empty: Stop,
             ),
-            on_capture: RemovePiece(State(White("en_passant_capture_piece"))),
             generators: [
                 Vector(
                     direction: (
@@ -145,7 +179,17 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "capture",
+                    kind: RemovePiece(State(White("en_passant_capture_piece"))),
+                    before: [
+                        "move",
+                    ],
+                ),
             ],
         ),
         // Right en passant on white
@@ -166,19 +210,10 @@ ChessPieceDefinition(
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Capture,
-                    Stop,
-                ],
-                on_empty: [
-                    Capture,
-                    Stop,
-                ],
+                on_ally: Discard,
+                on_enemy: Stop,
+                on_empty: Stop,
             ),
-            on_capture: RemovePiece(State(White("en_passant_capture_piece"))),
             generators: [
                 Vector(
                     direction: (
@@ -189,7 +224,17 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "capture",
+                    kind: RemovePiece(State(White("en_passant_capture_piece"))),
+                    before: [
+                        "move",
+                    ],
+                ),
             ],
         ),
         // Left en passant on black
@@ -210,19 +255,10 @@ ChessPieceDefinition(
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Capture,
-                    Stop,
-                ],
-                on_empty: [
-                    Capture,
-                    Stop,
-                ],
+                on_ally: Discard,
+                on_enemy: Stop,
+                on_empty: Stop,
             ),
-            on_capture: RemovePiece(State(Black("en_passant_capture_piece"))),
             generators: [
                 Vector(
                     direction: (
@@ -233,7 +269,17 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "capture",
+                    kind: RemovePiece(State(Black("en_passant_capture_piece"))),
+                    before: [
+                        "move",
+                    ],
+                ),
             ],
         ),
         // Right en passant on black
@@ -254,19 +300,10 @@ ChessPieceDefinition(
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Capture,
-                    Stop,
-                ],
-                on_empty: [
-                    Capture,
-                    Stop,
-                ],
+                on_ally: Discard,
+                on_enemy: Stop,
+                on_empty: Stop,
             ),
-            on_capture: RemovePiece(State(Black("en_passant_capture_piece"))),
             generators: [
                 Vector(
                     direction: (
@@ -277,7 +314,17 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "capture",
+                    kind: RemovePiece(State(Black("en_passant_capture_piece"))),
+                    before: [
+                        "move",
+                    ],
+                ),
             ],
         ),
         // Side attacks on black
@@ -288,23 +335,18 @@ ChessPieceDefinition(
                     SelfColor,
                     Color(Black)
                 ),
-                Not(Equal(OriginRow, Row('2'))),
+                Not(Equal(
+                        OriginRow,
+                        Row('2')
+                    )),
                 IgnoreAtAttackGeneration(Not(IsEmpty(Square(Target)))),
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Capture,
-                    Stop,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Stop,
+                on_empty: Continue,
             ),
-            on_capture: RemovePiece(Square(Target)),
             generators: [
                 Vector(
                     direction: (
@@ -322,10 +364,20 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "capture",
+                    kind: RemovePiece(Square(Target)),
+                    before: [
+                        "move",
+                    ],
+                ),
             ],
         ),
-        // Side attacks on black
+        // Side attacks on black (with promotion)
         MovementRule(
             move_type: Attack,
             conditions: [
@@ -333,30 +385,42 @@ ChessPieceDefinition(
                     SelfColor,
                     Color(Black)
                 ),
-                Equal(OriginRow, Row('2')),
+                Equal(
+                    OriginRow,
+                    Row('2')
+                ),
                 IgnoreAtAttackGeneration(Not(IsEmpty(Square(Target)))),
             ],
             requests: [
                 Request(
                     name: "promotion_piece",
                     kind: SelectPiece(
-                        variants: ["Q", "R", "B", "N"]
-                    )
-                )
+                        variants: [
+                            ChessPiece((
+                                    name: "Q",
+                                    color: Black,
+                                )),
+                            ChessPiece((
+                                    name: "R",
+                                    color: Black,
+                                )),
+                            ChessPiece((
+                                    name: "B",
+                                    color: Black,
+                                )),
+                            ChessPiece((
+                                    name: "N",
+                                    color: Black,
+                                )),
+                        ],
+                    ),
+                ),
             ],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Capture,
-                    Stop,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Stop,
+                on_empty: Continue,
             ),
-            on_capture: RemovePiece(Square(Target)),
             generators: [
                 Vector(
                     direction: (
@@ -374,7 +438,34 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "capture",
+                    kind: RemovePiece(Square(Target)),
+                    before: [
+                        "move",
+                    ],
+                ),
+                Action(
+                    id: "remove_pawn",
+                    kind: RemovePiece(Square(Target)),
+                    after: [
+                        "move",
+                    ],
+                ),
+                Action(
+                    id: "put_promoted_piece",
+                    kind: AddPiece(
+                        to: Square(Target),
+                        piece: FromRequest("promotion_piece"),
+                    ),
+                    after: [
+                        "remove_pawn",
+                    ],
+                ),
             ],
         ),
         // Advance by 1 on white
@@ -385,21 +476,17 @@ ChessPieceDefinition(
                     SelfColor,
                     Color(White)
                 ),
-                Not(Equal(OriginRow, Row('7')))
+                Not(Equal(
+                        OriginRow,
+                        Row('7')
+                    )),
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Discard,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Discard,
+                on_empty: Continue,
             ),
-            on_capture: DoNothing,
             generators: [
                 Vector(
                     direction: (
@@ -410,10 +497,12 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    kind: MoveSelf,
+                ),
             ],
         ),
-        // Advance by 1 on white
+        // Advance by 1 on white (with promotion)
         MovementRule(
             move_type: JustMove,
             conditions: [
@@ -421,28 +510,41 @@ ChessPieceDefinition(
                     SelfColor,
                     Color(White)
                 ),
-                Equal(OriginRow, Row('7'))
+                Equal(
+                    OriginRow,
+                    Row('7')
+                ),
             ],
             requests: [
                 Request(
                     name: "promotion_piece",
                     kind: SelectPiece(
-                        variants: ["Q", "R", "B", "N"]
-                    )
-                )
+                        variants: [
+                            ChessPiece((
+                                    name: "Q",
+                                    color: White,
+                                )),
+                            ChessPiece((
+                                    name: "R",
+                                    color: White,
+                                )),
+                            ChessPiece((
+                                    name: "B",
+                                    color: White,
+                                )),
+                            ChessPiece((
+                                    name: "N",
+                                    color: White,
+                                )),
+                        ],
+                    ),
+                ),
             ],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Discard,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Discard,
+                on_empty: Continue,
             ),
-            on_capture: DoNothing,
             generators: [
                 Vector(
                     direction: (
@@ -453,10 +555,30 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "remove_pawn",
+                    kind: RemovePiece(Square(Target)),
+                    after: [
+                        "move",
+                    ],
+                ),
+                Action(
+                    id: "put_promoted_piece",
+                    kind: AddPiece(
+                        to: Square(Target),
+                        piece: FromRequest("promotion_piece"),
+                    ),
+                    after: [
+                        "remove_pawn",
+                    ],
+                ),
             ],
         ),
-        // Advance by 1 on black
+        // Advance by 1 on black 
         MovementRule(
             move_type: JustMove,
             conditions: [
@@ -464,21 +586,17 @@ ChessPieceDefinition(
                     SelfColor,
                     Color(Black)
                 ),
-                Not(Equal(OriginRow, Row('2')))
+                Not(Equal(
+                        OriginRow,
+                        Row('2')
+                    )),
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Discard,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Discard,
+                on_empty: Continue,
             ),
-            on_capture: DoNothing,
             generators: [
                 Vector(
                     direction: (
@@ -489,10 +607,12 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    kind: MoveSelf,
+                ),
             ],
         ),
-        // Advance by 1 on black
+        // Advance by 1 on black (with promotion)
         MovementRule(
             move_type: JustMove,
             conditions: [
@@ -500,28 +620,41 @@ ChessPieceDefinition(
                     SelfColor,
                     Color(Black)
                 ),
-                Equal(OriginRow, Row('2'))
+                Equal(
+                    OriginRow,
+                    Row('2')
+                ),
             ],
             requests: [
                 Request(
                     name: "promotion_piece",
                     kind: SelectPiece(
-                        variants: ["Q", "R", "B", "N"],
-                    )
-                )
+                        variants: [
+                            ChessPiece((
+                                    name: "Q",
+                                    color: Black,
+                                )),
+                            ChessPiece((
+                                    name: "R",
+                                    color: Black,
+                                )),
+                            ChessPiece((
+                                    name: "B",
+                                    color: Black,
+                                )),
+                            ChessPiece((
+                                    name: "N",
+                                    color: Black,
+                                )),
+                        ],
+                    ),
+                ),
             ],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Discard,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Discard,
+                on_empty: Continue,
             ),
-            on_capture: DoNothing,
             generators: [
                 Vector(
                     direction: (
@@ -532,7 +665,27 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "remove_pawn",
+                    kind: RemovePiece(Square(Target)),
+                    after: [
+                        "move",
+                    ],
+                ),
+                Action(
+                    id: "put_promoted_piece",
+                    kind: AddPiece(
+                        to: Square(Target),
+                        piece: FromRequest("promotion_piece"),
+                    ),
+                    after: [
+                        "remove_pawn",
+                    ],
+                ),
             ],
         ),
         // Advance by 2 on white
@@ -554,17 +707,10 @@ ChessPieceDefinition(
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Discard,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Discard,
+                on_empty: Continue,
             ),
-            on_capture: DoNothing,
             generators: [
                 Vector(
                     direction: (
@@ -575,19 +721,25 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
-                AddState(
-                    name: Black("en_passant_target_square"),
-                    value: Square(OffsetFromOrigin((
-                                0,
-                                -1,
-                            ))),
-                    lifetime: Halfmoves(1),
+                Action(
+                    kind: MoveSelf,
                 ),
-                AddState(
-                    name: Black("en_passant_capture_piece"),
-                    value: Square(Target),
-                    lifetime: Halfmoves(1),
+                Action(
+                    kind: AddState(
+                        name: Black("en_passant_target_square"),
+                        value: Square(OffsetFromOrigin((
+                                    0,
+                                    -1,
+                                ))),
+                        lifetime: Halfmoves(1),
+                    ),
+                ),
+                Action(
+                    kind: AddState(
+                        name: Black("en_passant_capture_piece"),
+                        value: Square(Target),
+                        lifetime: Halfmoves(1),
+                    ),
                 ),
             ],
         ),
@@ -610,17 +762,10 @@ ChessPieceDefinition(
             ],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Discard,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Discard,
+                on_empty: Continue,
             ),
-            on_capture: DoNothing,
             generators: [
                 Vector(
                     direction: (
@@ -631,19 +776,25 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
-                AddState(
-                    name: White("en_passant_target_square"),
-                    value: Square(OffsetFromOrigin((
-                                0,
-                                1,
-                            ))),
-                    lifetime: Halfmoves(1),
+                Action(
+                    kind: MoveSelf,
                 ),
-                AddState(
-                    name: White("en_passant_capture_piece"),
-                    value: Square(Target),
-                    lifetime: Halfmoves(1),
+                Action(
+                    kind: AddState(
+                        name: White("en_passant_target_square"),
+                        value: Square(OffsetFromOrigin((
+                                    0,
+                                    1,
+                                ))),
+                        lifetime: Halfmoves(1),
+                    ),
+                ),
+                Action(
+                    kind: AddState(
+                        name: White("en_passant_capture_piece"),
+                        value: Square(Target),
+                        lifetime: Halfmoves(1),
+                    ),
                 ),
             ],
         ),

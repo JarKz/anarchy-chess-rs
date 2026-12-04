@@ -1,3 +1,5 @@
+#![enable(implicit_some)]
+
 ChessPieceDefinition(
     short_name: "N",
     full_name: "Knight",
@@ -12,18 +14,10 @@ ChessPieceDefinition(
             conditions: [],
             requests: [],
             on_obstruction: ObstructionBehavior(
-                on_ally: [
-                    Discard,
-                ],
-                on_enemy: [
-                    Capture,
-                    Stop,
-                ],
-                on_empty: [
-                    Continue,
-                ],
+                on_ally: Discard,
+                on_enemy: Stop,
+                on_empty: Continue,
             ),
-            on_capture: RemovePiece(Square(Target)),
             generators: [
                 Vector(
                     direction: (
@@ -83,7 +77,17 @@ ChessPieceDefinition(
                 ),
             ],
             actions: [
-                MoveSelf,
+                Action(
+                    id: "move",
+                    kind: MoveSelf,
+                ),
+                Action(
+                    id: "capture",
+                    kind: RemovePiece(Square(Target)),
+                    before: [
+                        "move",
+                    ],
+                ),
             ],
         ),
     ],
